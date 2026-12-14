@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Source for the app icons. Open at a square size and screenshot it;
+     add #maskable for the Android maskable variant (extra margin). -->
+<meta charset="utf-8" />
+<style>
+  @font-face {
+    font-family: 'Archivo';
+    font-weight: 700;
+    src: url('../node_modules/@fontsource/archivo/files/archivo-latin-700-normal.woff2') format('woff2');
+  }
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: #f6c400;
+    overflow: hidden;
+  }
+  .mark {
+    position: absolute;
+    inset: 13vw 12vw 12vw;
+    border-top: 5.5vw solid #161513;
+    color: #161513;
+    font: 700 27.5vw/0.9 'Archivo', sans-serif;
+    letter-spacing: -0.045em;
+    padding-top: 6vw;
+  }
+  .maskable .mark {
+    inset: 22vw 20vw 20vw;
+    border-top-width: 4.2vw;
+    font-size: 21.5vw;
+    padding-top: 4.5vw;
+  }
+</style>
+<body>
+  <div class="mark">Leave<br />by</div>
+  <script>
+    if (location.hash === '#maskable') document.body.className = 'maskable';
+  </script>
+</body>

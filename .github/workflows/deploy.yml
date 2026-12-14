@@ -1,0 +1,56 @@
+# Tests, rebuilds the station data from the MTA's datasets, builds the app and
+# publishes it to GitHub Pages. Runs on every push to main and once a week, so
+# station and transfer data follow the MTA's schedule changes.
+#
+# One-time setup: in the repository, Settings > Pages > Source: "GitHub Actions".
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 9 * * 1' # Mondays 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      # The tests use the station data committed with the code, so a change in
+      # the MTA's data cannot block the weekly refresh.
+      - run: npm run check
+        if: github.event_name != 'schedule'
+      # Fails loudly if the MTA's files stop agreeing with each other.
+      - run: python3 scripts/build_data.py
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
