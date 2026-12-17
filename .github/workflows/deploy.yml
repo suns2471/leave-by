@@ -38,8 +38,14 @@ jobs:
       # the MTA's data cannot block the weekly refresh.
       - run: npm run check
         if: github.event_name != 'schedule'
-      # Fails loudly if the MTA's files stop agreeing with each other.
-      - run: python3 scripts/build_data.py
+      # Refreshes the station data. If a source cannot be fetched or the MTA's
+      # files stop agreeing with each other, the script writes nothing, and the
+      # build goes on with the station data committed in the repository.
+      - id: data
+        run: python3 scripts/build_data.py
+        continue-on-error: true
+      - if: steps.data.outcome == 'failure'
+        run: echo "::warning title=Station data not refreshed::scripts/build_data.py failed, so this build uses the station data committed in the repository. Open the step above for the reason."
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

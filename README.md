@@ -64,7 +64,7 @@ Street-to-platform time (2 minutes unless you change it per station) is added on
 
 Checked on 14 Dec 2026: the feeds need no key, answer with `access-control-allow-origin: *` (so a browser can read them directly), are gzip-compressed (about 135 KB for all seven per refresh), and update every 5 to 10 seconds. The 42 St shuttle is in the numbered feed, the Franklin Av shuttle in the BDFM feed, the Rockaway shuttle in the ACE feed.
 
-`python3 scripts/build_data.py` rebuilds `public/data/stations.json` (standard library only).
+`python3 scripts/build_data.py` rebuilds `public/data/stations.json` (standard library only). It reads the data.ny.gov tables through the portal's `/resource/` API; the older `/api/views/<id>/rows.csv` export was retired in December 2026. The file is only written after every check passes. If the weekly refresh fails, the deploy goes ahead with the station data committed here and the run shows a warning.
 
 ## How routing works
 
@@ -88,7 +88,6 @@ The decoder (`src/lib/feed.ts`, `src/lib/pb.ts`) is hand-written for the few fie
 
 - Not run on a real iPhone. Home-screen install, the status-bar colour and location prompts were only exercised in desktop Chrome at phone size.
 - Not compared with station countdown clocks or another app at the same moment. The workplan's one-week trial is how to tune walking speed and transfer allowances.
-- The deploy workflow has not been run.
 - No service alerts, elevator outages, buses, Staten Island Railway, or "depart at" planning. No walk time at the destination end.
 - The MTA's logos and line bullets are not used; the line boxes are this app's own. The MTA licenses its symbols separately from its data.
 
