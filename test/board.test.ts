@@ -3,7 +3,16 @@ import { LINGER_SEC } from '../src/lib/leave.ts';
 import type { Leg } from '../src/lib/router.ts';
 import { emptyData } from '../src/state.ts';
 import type { MainModel } from '../src/ui/views.ts';
-import { heroHtml, journeyKey, leaveWhen, optionsHtml, trainWhen, visibleJourneys } from '../src/ui/views.ts';
+import {
+  heroHtml,
+  journeyKey,
+  leaveWhen,
+  optionsHtml,
+  routeHtml,
+  scrimHtml,
+  trainWhen,
+  visibleJourneys,
+} from '../src/ui/views.ts';
 import { loadNetwork } from './helpers.ts';
 
 const net = loadNetwork();
@@ -49,6 +58,7 @@ function model(over: Partial<MainModel> = {}): MainModel {
     recordedAt: 0,
     storageOk: true,
     expanded: '',
+    menuOpen: false,
     ...over,
   };
 }
@@ -130,7 +140,56 @@ describe('the top of the page', () => {
     expect(heroHtml(model({ walk: { kind: 'override', minutes: 8 } }))).toContain('class="big">8 min');
   });
 
-  it('asks for a trip when none is chosen', () => {
-    expect(heroHtml(model({ origin: undefined }))).toContain('Where are you going?');
+  it('asks for a route when none is chosen', () => {
+    const html = heroHtml(model({ origin: undefined }));
+    expect(html).toContain('Where are you going?');
+    expect(html).toContain('data-act="route-add"');
+  });
+
+  it('keeps the minus and plus for the walk next to its source', () => {
+    const html = heroHtml(model());
+    expect(html).toContain('data-act="walk-dec"');
+    expect(html).toContain('data-act="walk-inc"');
+  });
+});
+
+describe('the route strip', () => {
+  const data = () => ({
+    ...emptyData(),
+    from: bedford.id,
+    to: unionSq.id,
+    saved: [
+      { from: bedford.id, to: unionSq.id },
+      { from: unionSq.id, to: bedford.id },
+    ],
+  });
+
+  it('shows only the current route while closed', () => {
+    const html = routeHtml(model({ data: data() }));
+    expect(html).toContain('Bedford Av');
+    expect(html).toContain('14 St-Union Sq');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('class="menu"');
+    expect(scrimHtml(model({ data: data() }))).toBe('');
+  });
+
+  it('drops down every route, marks the current one, and ends with Add a route', () => {
+    const html = routeHtml(model({ data: data(), menuOpen: true }));
+    expect(html.match(/class="route"/g)).toHaveLength(2);
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    const lastRoute = html.lastIndexOf('class="route"');
+    expect(html.indexOf('Add a route')).toBeGreaterThan(lastRoute);
+    expect(html).toContain('data-act="route-reverse"');
+    expect(html).toContain(`data-arg="${unionSq.id}|${bedford.id}"`);
+    expect(scrimHtml(model({ data: data(), menuOpen: true }))).toContain('data-act="menu-close"');
+  });
+
+  it('invites a first route when there are none', () => {
+    const none = model({ origin: undefined, dest: undefined });
+    expect(routeHtml(none)).toContain('Add a route');
+    const open = routeHtml({ ...none, menuOpen: true });
+    expect(open).toContain('No routes yet');
+    expect(open).toContain('data-act="route-add"');
+    expect(open).not.toContain('route-reverse');
   });
 });

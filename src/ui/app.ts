@@ -13,7 +13,6 @@ import { fromBackup, newId, sameTrip, saveData, toBackup } from '../state.ts';
 import type { GeoState, MainModel, PlaceRow } from './views.ts';
 import {
   DONE,
-  dockHtml,
   esc,
   heroHtml,
   notesHtml,
@@ -24,12 +23,15 @@ import {
   placesBodyHtml,
   settingsBodyHtml,
   sheetFrame,
-  tripsHtml,
+  routeHtml,
+  scrimHtml,
+  linksHtml,
   walkBodyHtml,
 } from './views.ts';
 
 type Sheet =
-  | { kind: 'picker'; field: 'from' | 'to' | 'place'; query: string }
+  // Adding a route asks for the start, then the end. `from` carries the start into the second step.
+  | { kind: 'picker'; field: 'route-from' | 'route-to' | 'place'; query: string; from?: string }
   | { kind: 'walk' }
   | { kind: 'places'; message: string }
   | { kind: 'place'; id: string; confirmDelete: boolean }
@@ -67,12 +69,14 @@ export class App {
   private override: number | null = null;
   /** Key of the train whose stops are open on the board, or ''. */
   private expanded = '';
+  /** True while the list of routes is dropped down from the strip. */
+  private menuOpen = false;
   private sheet: Sheet | null = null;
   private pendingPlaceName = '';
   private scrollBefore = 0;
 
   private page!: HTMLElement;
-  private dock!: HTMLElement;
+  private routeEl!: HTMLElement;
   private sheetEl!: HTMLElement;
   private drawn = new Map<string, string>();
 
@@ -87,9 +91,9 @@ export class App {
   }
 
   start(): void {
-    this.root.innerHTML = `<main id="page"><div id="s-hero"></div><div id="s-notices"></div><div id="s-options"></div><div id="s-notes"></div><div id="s-trips"></div></main><div id="dock"></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>`;
+    this.root.innerHTML = `<header id="route"></header><div id="scrim"></div><main id="page"><div id="s-hero"></div><div id="s-notices"></div><div id="s-options"></div><div id="s-notes"></div><div id="s-links"></div></main><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>`;
     this.page = this.root.querySelector('#page')!;
-    this.dock = this.root.querySelector('#dock')!;
+    this.routeEl = this.root.querySelector('#route')!;
     this.sheetEl = this.root.querySelector('#sheet')!;
 
     // Drop stations that are no longer in the data.
@@ -148,6 +152,7 @@ export class App {
       recordedAt: this.source.recordedAt,
       storageOk: this.storageOk,
       expanded: this.expanded,
+      menuOpen: this.menuOpen,
     };
   }
 
@@ -166,12 +171,9 @@ export class App {
     this.draw('s-notices', noticesHtml(m));
     this.draw('s-options', optionsHtml(m));
     this.draw('s-notes', notesHtml(m));
-    this.draw('s-trips', tripsHtml(m));
-    this.draw('dock', dockHtml(m));
-    // The page keeps clear of the dock, whatever height the dock ends up.
-    if (!this.dock.hidden) {
-      document.documentElement.style.setProperty('--dock-h', this.dock.offsetHeight + 'px');
-    }
+    this.draw('s-links', linksHtml());
+    this.draw('route', routeHtml(m));
+    this.draw('scrim', scrimHtml(m));
   }
 
   private render(): void {
@@ -311,8 +313,9 @@ export class App {
       this.expanded = '';
     }
     if (this.tripReady()) {
+      // The trip on screen is always one of your routes.
       const t: TripRef = { from, to };
-      this.data.recent = [t, ...this.data.recent.filter((r) => !sameTrip(r, t))].slice(0, 6);
+      if (!this.data.saved.some((r) => sameTrip(r, t))) this.data.saved.push(t);
     }
     this.persist();
     this.replan();
@@ -332,8 +335,9 @@ export class App {
   private open(sheet: Sheet): void {
     if (!this.sheet) this.scrollBefore = window.scrollY;
     this.sheet = sheet;
+    this.menuOpen = false;
     this.page.hidden = true;
-    this.dock.hidden = true;
+    this.routeEl.hidden = true;
     this.sheetEl.hidden = false;
     this.sheetEl.innerHTML = this.sheetHtml();
     const body = this.sheetEl.querySelector<HTMLElement>('#sheet-body');
@@ -351,7 +355,7 @@ export class App {
     this.sheetEl.hidden = true;
     this.sheetEl.innerHTML = '';
     this.page.hidden = false;
-    this.dock.hidden = false;
+    this.routeEl.hidden = false;
     this.renderMain();
     window.scrollTo(0, this.scrollBefore);
   }
@@ -360,11 +364,18 @@ export class App {
     const s = this.sheet!;
     switch (s.kind) {
       case 'picker': {
-        const title = s.field === 'from' ? 'Start from' : s.field === 'to' ? 'Go to' : 'Put the place at a station';
+        const title = s.field === 'place' ? 'Put the place at a station' : 'Add a route';
+        const start = s.from ? this.net.complex(s.from) : undefined;
+        const intro =
+          s.field === 'route-from'
+            ? 'Where does it start?'
+            : s.field === 'route-to'
+              ? `From ${esc(start?.name ?? '')}. Where does it go?`
+              : '';
         const input = `<label class="visually-hidden" for="q">Station, line or landmark</label><input class="search" id="q" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Station, line or landmark" value="${esc(
           s.query,
         )}">`;
-        return sheetFrame(title, '', this.sheetBodyHtml(), `<button class="btn" data-act="close">Cancel</button>`, input);
+        return sheetFrame(title, intro, this.sheetBodyHtml(), `<button class="btn" data-act="close">Cancel</button>`, input);
       }
       case 'walk':
         return sheetFrame(
@@ -398,23 +409,29 @@ export class App {
     switch (s.kind) {
       case 'picker': {
         const startPlace = this.data.start !== 'here' ? this.place(this.data.start) : undefined;
-        const spot = s.field === 'to' ? null : (startPlace ?? this.position);
-        const usePlace = s.field !== 'to' ? startPlace : undefined;
+        // Stations near you only help when choosing where a route starts.
+        const forEnd = s.field === 'route-to';
+        const spot = forEnd ? null : (startPlace ?? this.position);
+        const usePlace = forEnd ? undefined : startPlace;
+        // A route cannot end where it starts.
+        const allowed = (c: ComplexRec) => c.id !== s.from;
         const near =
           spot && !s.query.trim()
-            ? nearbyStations(this.net, spot, st.speed, st.detour).map((n) => {
-                const set = usePlace?.times[n.complex.id];
-                return { complex: n.complex, minutes: set ?? n.minutes, sure: set !== undefined };
-              })
+            ? nearbyStations(this.net, spot, st.speed, st.detour)
+                .filter((n) => allowed(n.complex))
+                .map((n) => {
+                  const set = usePlace?.times[n.complex.id];
+                  return { complex: n.complex, minutes: set ?? n.minutes, sure: set !== undefined };
+                })
             : [];
         return pickerResultsHtml({
           query: s.query,
-          results: this.search.find(s.query),
+          results: this.search.find(s.query).filter(allowed),
           near,
           nearLabel: usePlace ? `Near ${usePlace.name}` : 'Near you',
           recent: this.data.recentStations
             .map((id) => this.net.complex(id))
-            .filter((c): c is ComplexRec => !!c && !!c.sel),
+            .filter((c): c is ComplexRec => !!c && !!c.sel && allowed(c)),
         });
       }
       case 'walk': {
@@ -527,8 +544,12 @@ export class App {
   private onKey(e: KeyboardEvent): void {
     if (e.key === 'Escape' && this.sheet) {
       this.close();
+    } else if (e.key === 'Escape' && this.menuOpen) {
+      this.menuOpen = false;
+      this.renderMain();
     } else if (e.key === 'Enter' && (e.target as HTMLElement).id === 'q' && this.sheet?.kind === 'picker') {
-      const first = this.search.find(this.sheet.query)[0];
+      const taken = this.sheet.from;
+      const first = this.search.find(this.sheet.query).filter((c) => c.id !== taken)[0];
       if (first) this.choose(first.id);
     }
   }
@@ -536,17 +557,27 @@ export class App {
   private act(name: string, arg: string): void {
     const origin = this.origin();
     switch (name) {
-      case 'pick':
-        this.open({ kind: 'picker', field: arg === 'to' ? 'to' : 'from', query: '' });
+      case 'menu':
+        this.menuOpen = !this.menuOpen;
+        this.renderMain();
+        return;
+      case 'menu-close':
+        this.menuOpen = false;
+        this.renderMain();
+        return;
+      case 'route-add':
+        this.open({ kind: 'picker', field: 'route-from', query: '' });
+        return;
+      case 'route-reverse':
+        this.menuOpen = false;
+        if (this.tripReady()) this.setTrip(this.data.to, this.data.from);
+        else this.renderMain();
         return;
       case 'choose':
         this.choose(arg);
         return;
       case 'close':
         this.close();
-        return;
-      case 'swap':
-        this.setTrip(this.data.to, this.data.from);
         return;
       case 'toggle':
         this.expanded = this.expanded === arg ? '' : arg;
@@ -558,20 +589,27 @@ export class App {
         return;
       case 'trip': {
         const [from, to] = arg.split('|');
+        this.menuOpen = false;
         if (this.net.complex(from)?.sel && this.net.complex(to)?.sel) {
           this.setTrip(from, to);
           window.scrollTo(0, 0);
+        } else {
+          this.renderMain();
         }
         return;
       }
-      case 'save-trip':
       case 'unsave-trip': {
         const [from, to] = arg.split('|');
         const t: TripRef = { from, to };
         this.data.saved = this.data.saved.filter((s) => !sameTrip(s, t));
-        if (name === 'save-trip') this.data.saved.push(t);
-        this.persist();
-        this.renderMain();
+        if (sameTrip(t, { from: this.data.from, to: this.data.to })) {
+          // The route on screen was removed: show the first one left, or none.
+          const next = this.data.saved[0];
+          this.setTrip(next?.from ?? '', next?.to ?? '');
+        } else {
+          this.persist();
+          this.renderMain();
+        }
         return;
       }
 
@@ -724,16 +762,15 @@ export class App {
       return;
     }
     this.data.recentStations = [id, ...this.data.recentStations.filter((x) => x !== id)].slice(0, 6);
-    let { from, to } = this.data;
-    if (field === 'from') {
-      if (to === id) to = from;
-      from = id;
-    } else {
-      if (from === id) from = to;
-      to = id;
+    if (field === 'route-from') {
+      this.persist();
+      this.open({ kind: 'picker', field: 'route-to', query: '', from: id });
+      return;
     }
+    const from = this.sheet.from ?? '';
+    if (!from || from === id) return;
     this.close();
-    this.setTrip(from, to);
+    this.setTrip(from, id);
     window.scrollTo(0, 0);
   }
 

@@ -9,7 +9,7 @@ It is a static web app. All routing runs on the phone. There is no server, no AP
 ```
 npm install
 npm run dev        # http://127.0.0.1:5173
-npm run check      # type-check and 108 tests
+npm run check      # type-check and 113 tests
 npm run build      # the app, in dist/
 ```
 
@@ -33,7 +33,9 @@ Free GitHub Pages needs a public repository. Nothing private is in the code. Git
 
 ## What the screen means
 
-The top shows the time now and your walk to the station. Below it is the board: the next five trains from your stop that get you to the destination, in order of departure.
+A thin strip at the top names the route on screen. Tap it to drop down your routes and pick another; the list ends with "Add a route", which asks for a start and then an end. "Reverse this route" gives you the trip back.
+
+Under the strip are the time now and your walk to the station, with − and + to change the walk for this trip. Below that is the board: the next five trains from your stop that get you to the destination, in order of departure.
 
 - Each row reads left to right: when to leave, an arrow, the train, and when you arrive. Tap a row to see its stops and changes.
 - A train stays on the board until it departs. If its leave-by time has passed, the leave-by goes grey and counts up ("3 min ago"), but the train and its countdown stay, because you may already be walking.
@@ -81,7 +83,7 @@ The decoder (`src/lib/feed.ts`, `src/lib/pb.ts`) is hand-written for the few fie
 
 ## Tests
 
-`npm run check` runs 108 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
+`npm run check` runs 113 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
 
 - every option on 300 random station pairs is checked leg by leg against the raw feed and the transfer rules;
 - results for up to one transfer are compared with a separate brute-force search on 150 pairs;

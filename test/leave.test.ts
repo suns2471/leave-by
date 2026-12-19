@@ -139,4 +139,19 @@ describe('stored data', () => {
     expect(d.start).toBe('here');
     expect(sanitize(null)).toEqual(emptyData());
   });
+
+  it('turns recent trips from older versions into routes, with the trip on screen among them', () => {
+    const d = sanitize({
+      from: 'x',
+      to: 'y',
+      saved: [{ from: 'a', to: 'b' }],
+      recent: [{ from: 'c', to: 'd' }, { from: 'a', to: 'b' }, { from: 'e', to: 'e' }],
+    });
+    expect(d.saved).toEqual([
+      { from: 'x', to: 'y' },
+      { from: 'a', to: 'b' },
+      { from: 'c', to: 'd' },
+    ]);
+    expect('recent' in d).toBe(false);
+  });
 });

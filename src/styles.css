@@ -8,6 +8,8 @@
   - Platform-edge yellow marks one row only: the train it is time to leave
     for. It is never used for text or decoration.
   - Rules instead of cards. Everything is left-aligned.
+  - A thin strip at the top names the route on screen and drops down the
+    list of your routes.
 */
 
 @font-face {
@@ -48,7 +50,6 @@
   --name: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', Arial, sans-serif;
 
   --pad: 20px;
-  --dock-h: 172px;
   color-scheme: light dark;
 }
 
@@ -168,9 +169,7 @@ button {
 /* ---- Page ---- */
 
 #page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding-bottom: calc(var(--dock-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
   max-width: 560px;
   margin: 0 auto;
 }
@@ -178,7 +177,7 @@ button {
 /* ---- Top panel: the time now and the walk to the station ---- */
 
 .hero {
-  padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 16px;
+  padding: 16px var(--pad) 14px;
   border-bottom: 3px solid var(--ink);
 }
 
@@ -213,15 +212,33 @@ button {
   margin-bottom: 12px;
 }
 
+.hero .walkrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
 .hero .basis {
-  display: block;
-  width: 100%;
-  margin-top: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
   font-size: 16px;
+  line-height: 1.25;
   color: var(--ink-soft);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+
+.hero .steps {
+  flex: none;
+  padding-right: 0;
+}
+
+.hero .step {
+  width: 40px;
+  height: 40px;
 }
 
 .hero .plain,
@@ -409,45 +426,173 @@ button {
   color: var(--ink);
 }
 
-/* ---- Saved and recent trips ---- */
+/* ---- Route strip: the trip on screen, and the list it drops down ---- */
 
-.trips {
-  margin-top: 22px;
-  border-top: 3px solid var(--ink);
+#route {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--paper);
+  padding-top: env(safe-area-inset-top);
+  border-bottom: 1px solid var(--rule);
 }
 
-.trips h2 {
-  font: 600 16px/1.2 var(--name);
-  padding: 10px var(--pad) 6px;
+#route[hidden] {
+  display: none;
 }
 
-.trips h2 + .trip {
-  border-top: 0;
-}
-
-.trip {
+.strip {
   display: flex;
-  align-items: stretch;
-  border-top: 1px solid var(--rule);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  min-height: 44px;
+  padding: 9px var(--pad);
 }
 
-.trip .go {
+.rt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  padding: 10px 0 10px var(--pad);
-  font: 600 19px/1.25 var(--name);
+  font: 600 18px/1.25 var(--name);
 }
 
-.trip .go span {
-  display: block;
+.rt .end {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.trip .go .to {
+.rt svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.rt.none {
+  font-weight: 400;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.caret {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.caret svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.caret.up {
+  transform: rotate(180deg);
+}
+
+.menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--paper);
+  border-top: 1px solid var(--rule);
+  border-bottom: 3px solid var(--ink);
+}
+
+.menu > * {
+  max-width: 560px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.route {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--rule);
+}
+
+.route .go {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 10px 0 10px var(--pad);
+}
+
+.route .mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--ink);
+}
+
+.route .go[aria-current='true'] .mark {
+  background: var(--ink);
+  box-shadow: inset 0 0 0 3px var(--paper);
+}
+
+.route .go:not([aria-current='true']) .rt {
   font-weight: 400;
 }
+
+/* In the list a long route wraps onto a second line; only the strip stays on one. */
+.route .rt {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.route .rt .end {
+  white-space: normal;
+  overflow: visible;
+}
+
+.route .link {
+  flex: none;
+  padding: 0 var(--pad) 0 14px;
+  color: var(--ink-soft);
+}
+
+.menu-foot {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px var(--pad) 16px;
+}
+
+.menu-foot .btn {
+  flex: 0 1 190px;
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  background: rgba(22, 21, 19, 0.38);
+}
+
+@media (prefers-color-scheme: dark) {
+  .scrim {
+    background: rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* ---- Text buttons and the links at the foot of the page ---- */
 
 .link {
   font-size: 16px;
@@ -456,118 +601,17 @@ button {
   text-underline-offset: 3px;
 }
 
-.trip .link {
-  padding: 0 var(--pad);
-  min-width: 44px;
-}
-
 .links {
   display: flex;
   gap: 22px;
-  padding: 18px var(--pad) 26px;
-  border-top: 1px solid var(--rule);
-  margin-top: 0;
-}
-
-.trips + .links {
-  border-top: 3px solid var(--ink);
+  padding: 14px var(--pad) 26px;
 }
 
 .links .link {
   padding: 8px 0;
 }
 
-/* With no options on screen the top panel's own rule is enough. */
-#s-options:empty + #s-notes:empty + #s-trips > .trips:first-child {
-  margin-top: 0;
-  border-top: 0;
-}
-
-#s-options:empty + #s-notes:empty + #s-trips > .links:first-child {
-  border-top: 0;
-}
-
-/* ---- Dock: the controls, within thumb reach ---- */
-
-#dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 5;
-  background: var(--paper);
-  border-top: 3px solid var(--ink);
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.dock {
-  max-width: 560px;
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.field {
-  display: grid;
-  grid-template-columns: 46px minmax(0, 1fr);
-  align-items: baseline;
-  width: 100%;
-  min-height: 56px;
-  padding: 15px 0 13px var(--pad);
-  border-bottom: 1px solid var(--rule);
-}
-
-.field .k {
-  font-size: 16px;
-  color: var(--ink-soft);
-}
-
-.field .v {
-  font: 600 21px/1.25 var(--name);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.field .v.empty {
-  font-weight: 400;
-  color: var(--ink-soft);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-}
-
-.field.walk {
-  border-bottom: 0;
-}
-
-.field.walk .v {
-  font-weight: 400;
-  font-size: 19px;
-}
-
-.field.walk .v b {
-  font: 700 19px var(--fig);
-  font-variant-numeric: tabular-nums;
-}
-
-.field.walk .v b.sched {
-  font-weight: 300;
-}
-
-.swap {
-  grid-row: 1 / 3;
-  grid-column: 2;
-  display: grid;
-  place-items: center;
-  border-bottom: 1px solid var(--rule);
-  border-left: 1px solid var(--rule);
-}
-
-.swap svg {
-  width: 22px;
-  height: 22px;
-}
+/* ---- Minus and plus ---- */
 
 .steps {
   display: flex;

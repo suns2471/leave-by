@@ -36,8 +36,8 @@ export interface AppData {
   places: Place[];
   /** Street-to-platform minutes by station complex id. */
   platform: Record<string, number>;
+  /** Your routes, in the order you added them. */
   saved: TripRef[];
-  recent: TripRef[];
   recentStations: string[];
   from: string;
   to: string;
@@ -60,7 +60,6 @@ export function emptyData(): AppData {
     places: [],
     platform: {},
     saved: [],
-    recent: [],
     recentStations: [],
     from: '',
     to: '',
@@ -121,8 +120,12 @@ export function sanitize(raw: unknown): AppData {
     }
   }
   d.platform = minutesMap(raw.platform);
-  d.saved = trips(raw.saved).slice(0, 30);
-  d.recent = trips(raw.recent).slice(0, 8);
+  // Earlier versions kept recent trips in a list of their own. They are routes now.
+  const routes: TripRef[] = [];
+  for (const t of [...trips(raw.saved), ...trips(raw.recent)]) {
+    if (t.from !== t.to && !routes.some((r) => sameTrip(r, t))) routes.push(t);
+  }
+  d.saved = routes.slice(0, 30);
   d.recentStations = Array.isArray(raw.recentStations)
     ? raw.recentStations.filter((x): x is string => typeof x === 'string').slice(0, 8)
     : [];
@@ -130,6 +133,9 @@ export function sanitize(raw: unknown): AppData {
   d.to = str(raw.to);
   d.start = str(raw.start) || 'here';
   if (d.start !== 'here' && !d.places.some((p) => p.id === d.start)) d.start = 'here';
+  // The trip on screen is always one of the routes.
+  const current: TripRef = { from: d.from, to: d.to };
+  if (d.from && d.to && d.from !== d.to && !d.saved.some((r) => sameTrip(r, current))) d.saved.unshift(current);
   return d;
 }
 

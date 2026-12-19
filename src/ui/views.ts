@@ -10,7 +10,6 @@ import { STALE_AFTER_SEC } from '../lib/realtime.ts';
 import type { Journey, Leg } from '../lib/router.ts';
 import { clock, clockSeconds, clockUp, dayAndTime, minutes } from '../lib/time.ts';
 import type { AppData, Place, TripRef } from '../state.ts';
-import { sameTrip } from '../state.ts';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -68,6 +67,8 @@ export interface MainModel {
   storageOk: boolean;
   /** Key of the train whose stops are open, or ''. */
   expanded: string;
+  /** True while the list of routes is dropped down from the strip. */
+  menuOpen: boolean;
 }
 
 /** A stable identity for a journey from one refresh to the next. */
@@ -105,18 +106,25 @@ export function walkBasis(walk: Walk, platformMin: number): string {
 export function heroHtml(m: MainModel): string {
   const { origin, dest, walk } = m;
   if (!origin || !dest) {
-    return quietHero('Where are you going?', 'Pick a start and an end below. Any station in Manhattan or Brooklyn works.');
+    const body = m.data.saved.length
+      ? 'Pick one of your routes at the top, or add a new one.'
+      : 'Add a route to see the next trains. Any station in Manhattan or Brooklyn works.';
+    return `<section class="hero"><p class="big quiet">Where are you going?</p><p class="plain">${body}</p><p class="plain" style="margin-top:14px"><button class="btn small" data-act="route-add">Add a route</button></p></section>`;
   }
   if (origin.id === dest.id) {
-    return quietHero('Same station', 'The start and the end are the same. Change one of them below.');
+    return quietHero('Same station', 'This route starts and ends at the same station. Pick another route at the top.');
   }
   if (!walk) return '';
   const sure = walk.kind === 'override' || walk.kind === 'place-set';
   return `<section class="hero"><div class="pair"><div><p class="lab">Now</p><p class="big">${esc(
     clock(m.now),
-  )}</p></div><div><p class="lab">Walk</p><p class="big${sure ? '' : ' sched'}">${walk.minutes} min</p></div></div><button class="basis" data-act="walk">${esc(
+  )}</p></div><div><p class="lab">Walk</p><p class="big${sure ? '' : ' sched'}">${walk.minutes} min</p></div></div><div class="walkrow"><button class="basis" data-act="walk">${esc(
     walkBasis(walk, m.platformMin),
-  )}</button></section>`;
+  )}</button><span class="steps"><button class="step" data-act="walk-dec" aria-label="One minute less walk"${
+    walk.minutes <= 0 ? ' disabled' : ''
+  }>&minus;</button><button class="step" data-act="walk-inc" aria-label="One minute more walk"${
+    walk.minutes >= 60 ? ' disabled' : ''
+  }>+</button></span></div></section>`;
 }
 
 export function noticesHtml(m: MainModel): string {
@@ -291,64 +299,62 @@ export function notesHtml(m: MainModel): string {
   return lines.length ? `<section class="notes">${lines.map((l) => `<p>${l}</p>`).join('')}</section>` : '';
 }
 
-function tripRow(net: Network, t: TripRef, saved: boolean): string {
-  const a = net.complex(t.from);
-  const b = net.complex(t.to);
+const CARET =
+  '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5l5 5 5-5"/></svg>';
+
+/** "Bedford Av -> 14 St-Union Sq", each end shortened with an ellipsis when the line is full. */
+function routeName(a: ComplexRec, b: ComplexRec): string {
+  return `<span class="rt"><span class="end">${esc(a.name)}</span>${ARROW}<span class="end">${esc(b.name)}</span></span>`;
+}
+
+function routeRow(m: MainModel, t: TripRef): string {
+  const a = m.net.complex(t.from);
+  const b = m.net.complex(t.to);
   if (!a || !b) return '';
+  const current = t.from === m.data.from && t.to === m.data.to;
   const arg = esc(`${t.from}|${t.to}`);
-  return `<div class="trip"><button class="go" data-act="trip" data-arg="${arg}"><span>${esc(a.name)}</span><span class="to">to ${esc(
-    b.name,
-  )}</span></button><button class="link" data-act="${saved ? 'unsave-trip' : 'save-trip'}" data-arg="${arg}">${
-    saved ? 'Remove' : 'Save'
-  }</button></div>`;
+  return `<div class="route"><button class="go" data-act="trip" data-arg="${arg}"${
+    current ? ' aria-current="true"' : ''
+  } aria-label="${esc(`${a.name} to ${b.name}${current ? ', showing now' : ''}`)}"><span class="mark"></span>${routeName(
+    a,
+    b,
+  )}</button><button class="link" data-act="unsave-trip" data-arg="${arg}" aria-label="${esc(
+    `Remove the route ${a.name} to ${b.name}`,
+  )}">Remove</button></div>`;
 }
 
-export function tripsHtml(m: MainModel): string {
-  const saved = m.data.saved.map((t) => tripRow(m.net, t, true)).join('');
-  const recent = m.data.recent
-    .filter((t) => !m.data.saved.some((s) => sameTrip(s, t)))
-    .map((t) => tripRow(m.net, t, false))
-    .join('');
-  let out = '';
-  if (saved) out += `<section class="trips"><h2>Saved trips</h2>${saved}</section>`;
-  if (recent) out += `<section class="trips"><h2>Recent trips</h2>${recent}</section>`;
-  return (
-    out +
-    `<nav class="links"><button class="link" data-act="places">Places and walk times</button><button class="link" data-act="settings">Settings</button></nav>`
-  );
-}
-
-const SWAP_ICON =
-  '<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 19V4M7 4L3 8M7 4l4 4M15 3v15M15 18l-4-4M15 18l4-4"/></svg>';
-
-export function dockHtml(m: MainModel): string {
-  const val = (c: ComplexRec | undefined, empty: string) =>
-    c ? `<span class="v">${esc(c.name)}</span>` : `<span class="v empty">${empty}</span>`;
-  let walk = `<span class="v empty">Pick a start first</span>`;
-  if (m.walk && m.origin) {
-    const w = m.walk;
-    const sure = w.kind === 'override' || w.kind === 'place-set';
-    const rest =
-      w.kind === 'override'
-        ? 'set for this trip'
-        : w.kind === 'place-set'
-          ? `from ${w.place!.name}`
-          : w.kind === 'place-estimate'
-            ? `from ${w.place!.name}`
-            : w.kind === 'here-estimate'
-              ? 'from here'
-              : 'not set';
-    const joint = w.kind === 'unknown' ? ', ' : ' ';
-    walk = `<span class="v"><b${sure ? '' : ' class="sched"'}>${w.minutes} min</b>${joint}${esc(rest)}</span>`;
+/**
+ * The strip at the top: the route on screen. Tapping it drops down the list
+ * of your routes, which ends with "Add a route".
+ */
+export function routeHtml(m: MainModel): string {
+  const { origin, dest } = m;
+  const have = origin && dest;
+  const label = have
+    ? routeName(origin, dest)
+    : `<span class="rt none">${m.data.saved.length ? 'Choose a route' : 'Add a route'}</span>`;
+  const said = `${have ? `Route: ${origin.name} to ${dest.name}. ` : ''}${m.menuOpen ? 'Close the list of routes' : 'Show your routes'}`;
+  let out = `<button class="strip" data-act="menu" aria-expanded="${m.menuOpen}" aria-controls="routes" aria-label="${esc(
+    said,
+  )}">${label}<span class="caret${m.menuOpen ? ' up' : ''}">${CARET}</span></button>`;
+  if (m.menuOpen) {
+    const rows = m.data.saved.map((t) => routeRow(m, t)).join('');
+    const reverse =
+      have && origin.id !== dest.id ? `<button class="link" data-act="route-reverse">Reverse this route</button>` : '';
+    out += `<div class="menu" id="routes">${
+      rows || `<p class="note">No routes yet. Add the trips you take, such as home to work.</p>`
+    }<div class="menu-foot"><button class="btn" data-act="route-add">Add a route</button>${reverse}</div></div>`;
   }
-  const off = m.walk && m.origin ? '' : ' disabled';
-  return `<div class="dock">
-<button class="field" data-act="pick" data-arg="from"><span class="k">From</span>${val(m.origin, 'Choose a station')}</button>
-<button class="swap" data-act="swap" aria-label="Swap start and end">${SWAP_ICON}</button>
-<button class="field" data-act="pick" data-arg="to"><span class="k">To</span>${val(m.dest, 'Choose a station')}</button>
-<button class="field walk" data-act="walk"${off}><span class="k">Walk</span>${walk}</button>
-<div class="steps"><button class="step" data-act="walk-dec" aria-label="One minute less walk"${off}>&minus;</button><button class="step" data-act="walk-inc" aria-label="One minute more walk"${off}>+</button></div>
-</div>`;
+  return out;
+}
+
+/** Dims the page behind the open list. Tapping it closes the list. */
+export function scrimHtml(m: MainModel): string {
+  return m.menuOpen ? `<div class="scrim" data-act="menu-close"></div>` : '';
+}
+
+export function linksHtml(): string {
+  return `<nav class="links"><button class="link" data-act="places">Places and walk times</button><button class="link" data-act="settings">Settings</button></nav>`;
 }
 
 // ---------------------------------------------------------------------------
