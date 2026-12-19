@@ -77,3 +77,28 @@ describe('walk estimates on the real station data', () => {
     expect(near.every((n) => n.straight <= 1200)).toBe(true);
   });
 });
+
+describe('station entrances', () => {
+  const net = loadNetwork();
+
+  it('keeps every entrance at its own station', () => {
+    // The MTA's entrance table filed four Union Sq stairs under Herald Sq and one
+    // the other way round. The data build now matches entrances by stop id.
+    const stray: string[] = [];
+    for (const c of net.selectable) {
+      for (const [lat, lon] of c.ent ?? []) {
+        const m = straightMeters({ lat, lon }, c);
+        if (m > 500) stray.push(`${c.name}: ${Math.round(m)} m`);
+      }
+    }
+    expect(stray).toEqual([]);
+  });
+
+  it('does not make Herald Sq a short walk from Union Sq, or the reverse', () => {
+    const unionSq = net.selectable.find((c) => c.name === '14 St-Union Sq')!;
+    const heraldSq = net.selectable.find((c) => c.name === '34 St-Herald Sq')!;
+    expect(estimateWalk(unionSq, heraldSq).straight).toBeGreaterThan(1200);
+    expect(estimateWalk(heraldSq, unionSq).straight).toBeGreaterThan(1200);
+    expect(nearbyStations(net, unionSq, 80, 1.3).map((n) => n.complex.name)).not.toContain('34 St-Herald Sq');
+  });
+});

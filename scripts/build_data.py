@@ -22,7 +22,9 @@ import csv
 import datetime
 import io
 import json
+import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -46,11 +48,14 @@ REQUIRED = {
         "north_direction_label", "south_direction_label",
     ],
     "complexes.csv": ["complex_id", "stop_name", "borough", "daytime_routes", "latitude", "longitude"],
-    "entrances.csv": ["complex_id", "entry_allowed", "entrance_latitude", "entrance_longitude"],
+    "entrances.csv": ["complex_id", "gtfs_stop_id", "entry_allowed", "entrance_latitude", "entrance_longitude"],
 }
 
 # Boroughs whose stations can be picked as a start or end.
 SELECTABLE = {"M", "Bk"}
+
+# An entrance farther than this from every platform of its station is a mistake in the table.
+MAX_ENTRANCE_M = 600
 
 # Used when transfers.txt has no entry.
 DEFAULT_SAME_STATION_SEC = 180
@@ -177,15 +182,43 @@ def main():
                     added.append((a, b))
 
     # --- entrances -----------------------------------------------------
+    # The table's complex_id is wrong on some rows. In December 2026 four Union Sq
+    # stairs were filed under Herald Sq's complex and one Herald Sq stair under
+    # Union Sq's, which made each station look like a one-minute walk from the
+    # other. The stop id on those rows was right, so the complex is taken from the
+    # stop id and the row's own complex_id is only the fallback. Whatever is still
+    # farther than MAX_ENTRANCE_M from every platform of its complex is left out.
+    platform = {
+        s["stop_id"]: (float(s["stop_lat"]), float(s["stop_lon"])) for s in stops if s["location_type"] == "1"
+    }
+
+    def metres(a, b):
+        dy = (a[0] - b[0]) * 111320
+        dx = (a[1] - b[1]) * 111320 * math.cos(math.radians(a[0]))
+        return math.hypot(dx, dy)
+
     ent_by_complex = {}
+    refiled = []
+    dropped = []
     for e in entrances:
         if e["entry_allowed"].strip().upper() != "YES":
             continue
         try:
-            lat, lon = float(e["entrance_latitude"]), float(e["entrance_longitude"])
+            spot = (float(e["entrance_latitude"]), float(e["entrance_longitude"]))
         except ValueError:
             continue
-        ent_by_complex.setdefault(e["complex_id"], set()).add((round(lat, 5), round(lon, 5)))
+        # A row can name several stops ("A12; D13"). They share a complex when the table is right.
+        stop_ids = [x for x in re.split(r"[;,\s]+", e["gtfs_stop_id"]) if x]
+        from_stops = {station_complex[x] for x in stop_ids if x in station_complex}
+        cid = from_stops.pop() if len(from_stops) == 1 else e["complex_id"]
+        label = f"{e.get('stop_name', '').strip()} ({e['gtfs_stop_id']})"
+        if cid != e["complex_id"]:
+            refiled.append(f"{label}: complex {e['complex_id']} -> {cid}")
+        near = [metres(spot, platform[x]) for x in by_complex.get(cid, []) if x in platform]
+        if near and min(near) > MAX_ENTRANCE_M:
+            dropped.append(f"{label}: {min(near):.0f} m from complex {cid}")
+            continue
+        ent_by_complex.setdefault(cid, set()).add((round(spot[0], 5), round(spot[1], 5)))
 
     # --- output ---------------------------------------------------------
     out_stations = []
@@ -261,6 +294,10 @@ def main():
     print(f"Complexes           {len(out_complexes)} ({len(sel)} selectable in Manhattan and Brooklyn)")
     print(f"Transfers           {len(out['transfers'])} ({len(added)} filled with the {DEFAULT_IN_COMPLEX_SEC}s default: {added})")
     print(f"Entrances           {sum(len(c['ent']) for c in sel)}")
+    if refiled:
+        print(f"Entrances refiled   {len(refiled)} rows filed under the wrong complex, moved by stop id: {refiled}")
+    if dropped:
+        print(f"Entrances dropped   {len(dropped)} rows too far from their station: {dropped}")
     if no_entrances:
         print(f"No entrance data    {no_entrances} (station centre used)")
     print(f"Wrote               {os.path.normpath(args.out)} ({os.path.getsize(args.out) / 1024:.0f} KB)")
