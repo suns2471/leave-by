@@ -5,8 +5,8 @@
   - Archivo carries every figure. Bold figures are trains on the move;
     light figures are scheduled times with no train assigned yet.
   - Archivo Narrow carries station names and notes.
-  - Platform-edge yellow floods the top panel only when it is time to move.
-    It is never used for text or decoration.
+  - Platform-edge yellow marks one row only: the train it is time to leave
+    for. It is never used for text or decoration.
   - Rules instead of cards. Everything is left-aligned.
 */
 
@@ -175,40 +175,34 @@ button {
   margin: 0 auto;
 }
 
-/* ---- Top panel: the answer ---- */
+/* ---- Top panel: the time now and the walk to the station ---- */
 
 .hero {
-  padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 18px;
+  padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 16px;
   border-bottom: 3px solid var(--ink);
 }
 
-.hero.move {
-  background: var(--signal);
-  color: var(--on-signal);
-  border-bottom-color: var(--on-signal);
-}
-
-.hero.move .ln {
-  border-color: var(--on-signal);
+.hero .pair {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: min(7vw, 34px);
 }
 
 .hero .lab {
-  font: 600 22px/1.1 var(--name);
+  font: 600 19px/1.1 var(--name);
 }
 
 .hero .big {
-  font: 700 min(28.5vw, 150px) / 0.92 var(--fig);
-  letter-spacing: -0.045em;
+  font: 700 min(13.5vw, 72px) / 1 var(--fig);
+  letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
-  margin: 2px 0 10px -0.04em;
+  margin: 3px 0 0 -0.03em;
   white-space: nowrap;
 }
 
-.hero .big.words {
-  font-size: min(17.5vw, 92px);
-  line-height: 1;
-  letter-spacing: -0.04em;
-  margin-top: 0;
+/* An estimated walk is set light, like a scheduled train time. */
+.hero .big.sched {
+  font-weight: 300;
 }
 
 .hero .big.quiet {
@@ -219,29 +213,19 @@ button {
   margin-bottom: 12px;
 }
 
-.hero .for {
-  font-size: 20px;
-  line-height: 1.3;
-}
-
-.hero .for .ln {
-  vertical-align: 2px;
-  margin: 0 1px;
-}
-
 .hero .basis {
   display: block;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 10px;
   font-size: 16px;
-  color: inherit;
-  opacity: 0.74;
+  color: var(--ink-soft);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
 
-.hero .plain {
+.hero .plain,
+.state .plain {
   font-size: 18px;
   max-width: 34ch;
 }
@@ -257,45 +241,107 @@ button {
   border-bottom: 1px solid var(--paper);
 }
 
-/* ---- Options: each one is a short timetable column ---- */
+/* ---- The board: the next trains from your stop ----
+   Each row reads left to right: when to leave, an arrow, the train, the
+   arrival. A row stays until its train departs. Yellow marks the one train
+   it is time to leave for. */
 
-.opt {
-  padding: 14px var(--pad) 12px;
+.cols,
+.deprow {
+  display: grid;
+  grid-template-columns: 78px 28px minmax(0, 1fr) auto;
+  width: 100%;
+}
+
+.cols {
+  padding: 9px var(--pad) 6px;
+  font-size: 14.5px;
+  color: var(--ink-soft);
   border-bottom: 1px solid var(--rule);
 }
 
-.opt.missed {
+.cols span:last-child {
+  text-align: right;
+}
+
+.dep {
+  border-bottom: 1px solid var(--rule);
+}
+
+.deprow {
+  align-items: start;
+  padding: 11px var(--pad) 10px;
+}
+
+.deprow .fig {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.deprow small {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 1.25;
+  color: var(--ink-soft);
+}
+
+.deprow .arrow {
+  padding-top: 5px;
+}
+
+.deprow .arrow svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.deprow .tr .ln {
+  vertical-align: 3px;
+  margin-left: 6px;
+}
+
+.deprow .ar {
+  text-align: right;
+}
+
+/* Leave-by has passed: the train still counts, the leave-by steps back. */
+.dep.passed .lv,
+.dep.passed .arrow,
+.dep.passed .lv small {
   color: var(--ink-faint);
 }
 
-.opt.missed .ln {
-  border-color: var(--ink-faint);
+.dep.go {
+  background: var(--signal);
+  color: var(--on-signal);
 }
 
-.opt.missed .ln.blank {
+.dep.go small,
+.dep.go .stop .sub {
+  color: var(--on-signal);
+  opacity: 0.8;
+}
+
+.dep.go .ln {
+  border-color: var(--on-signal);
+}
+
+.dep.go .ln.exp {
+  background: var(--on-signal);
+  color: var(--signal);
+}
+
+.dep.go .ln.blank {
   border-color: transparent;
 }
 
-.opt .head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 16px;
-  margin-bottom: 7px;
+.dep.go .stop .dots {
+  border-bottom-color: rgba(22, 21, 19, 0.4);
 }
 
-.opt .head .fig {
-  font-size: 18px;
-}
-
-.opt .head .sum {
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-
-.opt.missed .head .sum {
-  color: inherit;
+.stops {
+  padding: 0 var(--pad) 12px;
 }
 
 .stop {
@@ -333,8 +379,16 @@ button {
   color: var(--ink-soft);
 }
 
-.opt.missed .stop .sub {
-  color: inherit;
+/* Loading, failure and no-trains messages, in place of the board. */
+.state {
+  padding: 18px var(--pad) 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.state .t {
+  font: 700 28px/1.1 var(--fig);
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
 }
 
 /* ---- Footnotes ---- */

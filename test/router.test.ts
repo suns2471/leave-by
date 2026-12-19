@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { Trip } from '../src/lib/feed.ts';
 import { Network } from '../src/lib/network.ts';
 import type { ComplexRec, StationData } from '../src/lib/network.ts';
-import { MIN_TRANSFER_SEC, SAME_PLATFORM_SEC, dominates, outclasses, plan, prepareTrips, search } from '../src/lib/router.ts';
+import {
+  MIN_TRANSFER_SEC,
+  SAME_PLATFORM_SEC,
+  departures,
+  dominates,
+  outclasses,
+  plan,
+  prepareTrips,
+  search,
+} from '../src/lib/router.ts';
 import type { Journey, TripSet } from '../src/lib/router.ts';
 import { loadRecorded, rng } from './helpers.ts';
 
@@ -147,6 +156,49 @@ describe('router on a hand-made network', () => {
   it('carries the unassigned flag through to the leg', () => {
     const js = run(net, [trip('1', [['AN', 100], ['CN', 300]], false)], 'A', 'C', 0);
     expect(js[0].legs[0].assigned).toBe(false);
+  });
+});
+
+describe('the board of next trains', () => {
+  const net = tinyNetwork();
+  const board = (trips: Trip[], from: string, to: string, ready: number, maxResults = 5) =>
+    departures(net, prepareTrips(net, trips), { from: [from], to: [to], ready, maxResults });
+
+  it('lists every train that feeds the same connection, earliest first', () => {
+    // Three trains from A reach B before the one onward train to D.
+    const feeders = [100, 160, 220].map((t) => trip('1', [['AN', t], ['BN', t + 60]]));
+    const onward = trip('3', [['BN', 400], ['DN', 500]]);
+    const js = board([...feeders, onward], 'A', 'D', 0);
+    expect(js.map((j) => j.dep)).toEqual([100, 160, 220]);
+    expect(js.every((j) => j.arr === 500 && j.transfers === 1)).toBe(true);
+    // `plan` keeps only the last one, which is why the board does not use it.
+    expect(run(net, [...feeders, onward], 'A', 'D', 0).map((j) => j.dep)).toEqual([220]);
+  });
+
+  it('lists direct trains in order of departure', () => {
+    const trains = [700, 100, 400].map((t) => trip('1', [['AN', t], ['CN', t + 200]]));
+    expect(board(trains, 'A', 'C', 0).map((j) => j.dep)).toEqual([100, 400, 700]);
+  });
+
+  it('leaves out a train that a later one overtakes', () => {
+    const local = trip('1', [['AN', 100], ['CN', 900]]);
+    const express = trip('9', [['AN', 200], ['CN', 500]]);
+    expect(board([local, express], 'A', 'C', 0).map((j) => j.legs[0].routeId)).toEqual(['9']);
+  });
+
+  it('starts from the given time and stops at the row limit', () => {
+    const trains = [100, 200, 300, 400, 500, 600, 700].map((t) => trip('1', [['AN', t], ['CN', t + 50]]));
+    expect(board(trains, 'A', 'C', 250).map((j) => j.dep)).toEqual([300, 400, 500, 600, 700]);
+    expect(board(trains, 'A', 'C', 0, 3).map((j) => j.dep)).toEqual([100, 200, 300]);
+  });
+
+  it('keeps a slower direct train only when the transfer it saves is worth the time', () => {
+    const feeder = trip('1', [['AN', 100], ['BN', 200]]);
+    const onward = trip('3', [['BN', 300], ['DN', 400]]);
+    const slowDirect = trip('7', [['AN', 100], ['DN', 2000]]);
+    const okDirect = trip('7', [['AN', 100], ['DN', 700]]);
+    expect(board([feeder, onward, slowDirect], 'A', 'D', 0).map((j) => j.transfers)).toEqual([1]);
+    expect(board([feeder, onward, okDirect], 'A', 'D', 0).map((j) => j.transfers).sort()).toEqual([0, 1]);
   });
 });
 
@@ -367,6 +419,42 @@ describe('router on recorded live feeds', () => {
       if (expected < Infinity) compared++;
     }
     expect(compared).toBeGreaterThan(100);
+  });
+
+  it('the board on 200 random trips is valid, ordered, and one row per train', () => {
+    const rand = rng(99);
+    const pick = () => net.selectable[Math.floor(rand() * net.selectable.length)];
+    let rows = 0;
+    for (let i = 0; i < 200; i++) {
+      const a = pick();
+      const b = pick();
+      if (a.id === b.id) continue;
+      const js = departures(net, set, { from: a.stations, to: b.stations, ready: now });
+      rows += js.length;
+      expect(js.length).toBeLessThanOrEqual(5);
+      for (const j of js) checkJourney(net, set, j, a.stations, b.stations, now);
+      for (let k = 1; k < js.length; k++) expect(js[k].dep).toBeGreaterThanOrEqual(js[k - 1].dep);
+      const trains = js.map((j) => j.legs[0].tripId + '|' + j.legs[0].trainId);
+      expect(new Set(trains).size).toBe(trains.length);
+      // The first row is the earliest way there from now.
+      if (js.length) {
+        const best = Math.min(...search(net, set, a.stations.map((s) => net.indexOf(s)), b.stations.map((s) => net.indexOf(s)), now, 0, 2).map((j) => j.arr));
+        expect(Math.min(...js.map((j) => j.arr))).toBe(best);
+      }
+    }
+    expect(rows).toBeGreaterThan(600);
+  });
+
+  it('the board shows consecutive L trains from Bedford Av, not only the last one for each connection', () => {
+    const js = departures(net, set, {
+      from: cx('Bedford Av', 'L').stations,
+      to: cx('42 St-Bryant Pk/5 Av').stations,
+      ready: now,
+    });
+    expect(js).toHaveLength(5);
+    expect(js.every((j) => j.legs[0].routeId === 'L')).toBe(true);
+    // Rush-hour L trains run a few minutes apart: five of them leave within 25 minutes.
+    expect(js[4].dep - js[0].dep).toBeLessThan(25 * 60);
   });
 
   it('a later start never gives an earlier arrival', () => {

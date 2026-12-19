@@ -98,14 +98,14 @@ describe('leave-by', () => {
     expect(info.status).toBe('wait');
   });
 
-  it('moves through wait, now, hurry and missed as time passes', () => {
+  it('moves from wait to now to passed, and never drops the train', () => {
     const leaveBy = 10000 - 8 * 60;
     expect(leaveInfo(j(10000), 6, 2, leaveBy - 120).status).toBe('wait');
     expect(leaveInfo(j(10000), 6, 2, leaveBy - 119).status).toBe('now');
-    expect(leaveInfo(j(10000), 6, 2, leaveBy - 60).status).toBe('now');
-    expect(leaveInfo(j(10000), 6, 2, leaveBy - 59).status).toBe('hurry');
-    expect(leaveInfo(j(10000), 6, 2, leaveBy).status).toBe('hurry');
-    expect(leaveInfo(j(10000), 6, 2, leaveBy + 1).status).toBe('missed');
+    expect(leaveInfo(j(10000), 6, 2, leaveBy).status).toBe('now');
+    expect(leaveInfo(j(10000), 6, 2, leaveBy + 1).status).toBe('passed');
+    // Four minutes into the walk the leave-by is long gone, but it is still reported.
+    expect(leaveInfo(j(10000), 6, 2, leaveBy + 240)).toMatchObject({ status: 'passed', slack: -240, leaveBy });
   });
 });
 

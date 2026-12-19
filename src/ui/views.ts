@@ -2,13 +2,13 @@
 // same input always draws the same page.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { leaveInfo } from '../lib/leave.ts';
+import { LINGER_SEC, leaveInfo } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import { isExpressVariant, routeLabel } from '../lib/network.ts';
 import type { FeedStatus } from '../lib/realtime.ts';
 import { STALE_AFTER_SEC } from '../lib/realtime.ts';
 import type { Journey, Leg } from '../lib/router.ts';
-import { clock, clockSeconds, clockUp, dayAndTime, minSec, minutes } from '../lib/time.ts';
+import { clock, clockSeconds, clockUp, dayAndTime, minutes } from '../lib/time.ts';
 import type { AppData, Place, TripRef } from '../state.ts';
 import { sameTrip } from '../state.ts';
 
@@ -66,35 +66,42 @@ export interface MainModel {
   recorded: boolean;
   recordedAt: number;
   storageOk: boolean;
+  /** Key of the train whose stops are open, or ''. */
+  expanded: string;
 }
 
-/** Options still worth showing: everything not missed by more than a minute. */
+/** A stable identity for a journey from one refresh to the next. */
+export function journeyKey(j: Journey): string {
+  return j.legs.map((l) => `${l.tripId}|${l.trainId}|${l.fromStop}|${l.toStop}`).join('>');
+}
+
+/** Trains still on the board: every option whose first train has not left yet. */
 export function visibleJourneys(m: MainModel): Journey[] {
-  if (!m.walk) return [];
-  const w = m.walk.minutes;
-  return m.journeys.filter((j) => leaveInfo(j, w, m.platformMin, m.now).slack > -60);
+  return m.journeys.filter((j) => j.dep > m.now - LINGER_SEC);
 }
 
-function quietHero(title: string, body: string, action = ''): string {
-  return `<section class="hero"><p class="big quiet">${esc(title)}</p><p class="plain">${body}</p>${action}</section>`;
+function quietHero(title: string, body: string): string {
+  return `<section class="hero"><p class="big quiet">${esc(title)}</p><p class="plain">${body}</p></section>`;
 }
 
+/** Where the walk time comes from, and what is added to it. */
 export function walkBasis(walk: Walk, platformMin: number): string {
-  const plat = platformMin === 0 ? '' : `, ${platformMin} min to the platform`;
+  const plat = platformMin === 0 ? '' : `, plus ${platformMin} min to the platform`;
   switch (walk.kind) {
     case 'override':
-      return `${walk.minutes} min walk, set for this trip${plat}`;
+      return `Set for this trip${plat}`;
     case 'place-set':
-      return `${walk.minutes} min walk from ${walk.place!.name}${plat}`;
+      return `From ${walk.place!.name}${plat}`;
     case 'place-estimate':
-      return `About ${walk.minutes} min walk from ${walk.place!.name}${plat}`;
+      return `Estimated from ${walk.place!.name}${plat}`;
     case 'here-estimate':
-      return `About ${walk.minutes} min walk from here${plat}`;
+      return `Estimated from where you are${plat}`;
     default:
-      return `Walk time not set. Using ${walk.minutes} min${plat ? `, plus ${platformMin} min to the platform` : ''}`;
+      return `Not set, so ${walk.minutes} min is assumed${plat}`;
   }
 }
 
+/** The top of the page: the time now and the walk to the station. */
 export function heroHtml(m: MainModel): string {
   const { origin, dest, walk } = m;
   if (!origin || !dest) {
@@ -103,41 +110,13 @@ export function heroHtml(m: MainModel): string {
   if (origin.id === dest.id) {
     return quietHero('Same station', 'The start and the end are the same. Change one of them below.');
   }
-  if (!m.loaded) {
-    if (m.loadError) {
-      return quietHero(
-        'No train times',
-        esc(m.loadError),
-        `<p class="plain" style="margin-top:14px"><button class="btn small" data-act="retry">Try again</button></p>`,
-      );
-    }
-    return quietHero('Checking trains', `Getting live times for ${esc(origin.name)}.`);
-  }
-  const options = visibleJourneys(m);
-  const next = walk
-    ? options.find((j) => leaveInfo(j, walk.minutes, m.platformMin, m.now).status !== 'missed')
-    : undefined;
-  if (!walk || !next) {
-    const limit = m.data.settings.maxTransfers;
-    const how = limit === 0 ? 'without a transfer' : limit === 1 ? 'with one transfer' : `with up to ${limit} transfers`;
-    return quietHero(
-      'No trains found',
-      `Nothing you can catch leaves ${esc(origin.name)} for ${esc(dest.name)} in the next hour ${how}.`,
-    );
-  }
-
-  const info = leaveInfo(next, walk.minutes, m.platformMin, m.now);
-  const leg = next.legs[0];
-  const station = m.net.station(leg.from)?.name ?? origin.name;
-  const train = `${fig(clock(leg.dep), leg.assigned)} ${lineBox(leg.routeId)} at ${esc(station)}`;
-  const basis = `<button class="basis" data-act="walk">${esc(walkBasis(walk, m.platformMin))}</button>`;
-
-  if (info.status === 'wait') {
-    const n = Math.floor(info.slack / 60);
-    return `<section class="hero"><p class="lab">Leave in</p><p class="big">${n} min</p><p class="for">for the ${train}</p>${basis}</section>`;
-  }
-  const word = info.status === 'now' ? 'Leave now' : 'Hurry';
-  return `<section class="hero move"><p class="big words">${word}</p><p class="for">${fig(minSec(info.slack))} to spare for the ${train}</p>${basis}</section>`;
+  if (!walk) return '';
+  const sure = walk.kind === 'override' || walk.kind === 'place-set';
+  return `<section class="hero"><div class="pair"><div><p class="lab">Now</p><p class="big">${esc(
+    clock(m.now),
+  )}</p></div><div><p class="lab">Walk</p><p class="big${sure ? '' : ' sched'}">${walk.minutes} min</p></div></div><button class="basis" data-act="walk">${esc(
+    walkBasis(walk, m.platformMin),
+  )}</button></section>`;
 }
 
 export function noticesHtml(m: MainModel): string {
@@ -174,14 +153,24 @@ export function towards(net: Network, leg: Leg): string {
   return parts.join(', ');
 }
 
-function optionHtml(m: MainModel, j: Journey): string {
-  const info = leaveInfo(j, m.walk!.minutes, m.platformMin, m.now);
-  const missed = info.status === 'missed';
-  const changes = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 change' : `${j.transfers} changes`;
-  const head = missed
-    ? `<span>Missed. You had to leave by ${fig(clock(info.leaveBy))}</span>`
-    : `<span>Leave by ${fig(clock(info.leaveBy))}</span>`;
+const ARROW =
+  '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 9h15M11 4l5 5-5 5"/></svg>';
 
+/** "in 6 min", "now", "just passed" or "3 min ago" for a leave-by time. */
+export function leaveWhen(slack: number): string {
+  if (slack >= 60) return `in ${Math.floor(slack / 60)} min`;
+  if (slack >= 0) return 'now';
+  if (slack > -60) return 'just passed';
+  return `${Math.floor(-slack / 60)} min ago`;
+}
+
+/** "in 6 min" or "now" for a train's departure. */
+export function trainWhen(sec: number): string {
+  return sec >= 60 ? `in ${Math.floor(sec / 60)} min` : 'now';
+}
+
+/** The stops of one journey as a short timetable column. */
+function stopsHtml(m: MainModel, j: Journey): string {
   const rows: string[] = [];
   j.legs.forEach((leg, i) => {
     const name = m.net.station(leg.from)?.name ?? '';
@@ -207,23 +196,85 @@ function optionHtml(m: MainModel, j: Journey): string {
       m.net.station(last.to)?.name ?? '',
     )}</span><span class="dots"></span>${fig(clockUp(last.arr), last.assigned)}</li>`,
   );
-
-  return `<article class="opt${missed ? ' missed' : ''}"><p class="head">${head}<span class="sum">${esc(
-    minutes(j.arr - j.dep),
-  )}, ${changes}</span></p><ol>${rows.join('')}</ol></article>`;
+  return `<ol class="stops">${rows.join('')}</ol>`;
 }
 
+/**
+ * One train on the board: when to leave, an arrow, the train, and the arrival.
+ * `go` marks the one train it is time to leave for.
+ */
+function departureHtml(m: MainModel, j: Journey, go: boolean): string {
+  const info = leaveInfo(j, m.walk!.minutes, m.platformMin, m.now);
+  const first = j.legs[0];
+  const last = j.legs[j.legs.length - 1];
+  const key = journeyKey(j);
+  const open = m.expanded === key;
+  const changes = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 change' : `${j.transfers} changes`;
+  const leave = leaveWhen(info.slack);
+  const train = trainWhen(first.dep - m.now);
+  const said = `Leave by ${clock(info.leaveBy)}, ${leave}. ${routeLabel(first.routeId)} train at ${clock(
+    first.dep,
+  )}, ${train}. Arrive ${clockUp(last.arr)}, ${changes}.`;
+  const cls = `dep${go ? ' go' : ''}${info.status === 'passed' ? ' passed' : ''}`;
+  return `<article class="${cls}"><button class="deprow" data-act="toggle" data-arg="${esc(key)}" aria-expanded="${open}" aria-label="${esc(
+    said,
+  )}"><span class="lv">${fig(clock(info.leaveBy))}<small>${leave}</small></span><span class="arrow">${ARROW}</span><span class="tr"><span>${fig(
+    clock(first.dep),
+    first.assigned,
+  )}${lineBox(first.routeId)}</span><small>${train}</small></span><span class="ar">${fig(
+    clockUp(last.arr),
+    last.assigned,
+  )}<small>${changes}</small></span></button>${open ? stopsHtml(m, j) : ''}</article>`;
+}
+
+function stateBlock(title: string, body: string, action = ''): string {
+  return `<section class="state"><p class="t">${esc(title)}</p><p class="plain">${body}</p>${action}</section>`;
+}
+
+/**
+ * The board: the next trains from your stop that get you to the destination,
+ * in order of departure. A train stays until it leaves, whether or not its
+ * leave-by time has passed.
+ */
 export function optionsHtml(m: MainModel): string {
-  if (!m.walk || !m.loaded) return '';
-  return visibleJourneys(m)
-    .map((j) => optionHtml(m, j))
-    .join('');
+  const { origin, dest, walk } = m;
+  if (!origin || !dest || origin.id === dest.id || !walk) return '';
+  if (!m.loaded) {
+    if (m.loadError) {
+      return stateBlock(
+        'No train times',
+        esc(m.loadError),
+        `<p class="plain" style="margin-top:14px"><button class="btn small" data-act="retry">Try again</button></p>`,
+      );
+    }
+    return stateBlock('Checking trains', `Getting live times for ${esc(origin.name)}.`);
+  }
+  const shown = visibleJourneys(m);
+  if (!shown.length) {
+    const limit = m.data.settings.maxTransfers;
+    const how = limit === 0 ? 'without a transfer' : limit === 1 ? 'with one transfer' : `with up to ${limit} transfers`;
+    return stateBlock(
+      'No trains found',
+      `Nothing leaves ${esc(origin.name)} for ${esc(dest.name)} in the next hour ${how}.`,
+    );
+  }
+  // Colour marks one train only: the first one it is time to leave for.
+  let marked = false;
+  const rows = shown.map((j) => {
+    const go = !marked && leaveInfo(j, walk.minutes, m.platformMin, m.now).status === 'now';
+    if (go) marked = true;
+    return departureHtml(m, j, go);
+  });
+  return `<section class="board"><p class="cols" aria-hidden="true"><span>Leave by</span><span></span><span>Train</span><span>Arrive</span></p>${rows.join(
+    '',
+  )}</section>`;
 }
 
 export function notesHtml(m: MainModel): string {
   if (!m.loaded || !m.origin || !m.dest) return '';
   const shown = visibleJourneys(m);
   const lines: string[] = [];
+  if (shown.length) lines.push('Tap a train to see its stops.');
   if (shown.some((j) => j.legs.some((l) => !l.assigned))) {
     lines.push(`Light figures such as ${fig('7:13', false)} are scheduled times. No train has been assigned yet.`);
   }

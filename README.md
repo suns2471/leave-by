@@ -9,7 +9,7 @@ It is a static web app. All routing runs on the phone. There is no server, no AP
 ```
 npm install
 npm run dev        # http://127.0.0.1:5173
-npm run check      # type-check and 91 tests
+npm run check      # type-check and 108 tests
 npm run build      # the app, in dist/
 ```
 
@@ -33,9 +33,12 @@ Free GitHub Pages needs a public repository. Nothing private is in the code. Git
 
 ## What the screen means
 
-- **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train to that trip yet.
-- The same rule applies to walk times: bold is a time you set, light is an estimate.
-- The top panel turns yellow only when it is time to move: "Leave now" with one to two minutes to spare, "Hurry" under a minute.
+The top shows the time now and your walk to the station. Below it is the board: the next five trains from your stop that get you to the destination, in order of departure.
+
+- Each row reads left to right: when to leave, an arrow, the train, and when you arrive. Tap a row to see its stops and changes.
+- A train stays on the board until it departs. If its leave-by time has passed, the leave-by goes grey and counts up ("3 min ago"), but the train and its countdown stay, because you may already be walking.
+- **Yellow** marks one row only: the first train whose leave-by is under two minutes away.
+- **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train to that trip yet. The same rule applies to walk times: bold is a time you set, light is an estimate.
 - A black bar means something you should not trust blindly: a feed is missing or more than 90 seconds old.
 
 ## Walk times
@@ -71,14 +74,14 @@ Checked on 14 Dec 2026: the feeds need no key, answer with `access-control-allow
 `src/lib/router.ts` is RAPTOR run on the live trips instead of a printed schedule: round 1 finds direct trains, rounds 2 and 3 add transfers. It only ever uses stops a running train still lists, so reroutes and short-turns are handled by the feed itself.
 
 - Transfers wait the minimum from `transfers.txt`, never less than 60 seconds. A change to the next train at the same platform needs 60 seconds.
-- Options are kept when no other option beats them on departure, arrival and transfers at once. Two extra filters drop bad trades: a slower trip is hidden unless each transfer it saves costs under 8 minutes, and extra transfers are hidden when they only let you leave under 5 minutes later.
+- The board lists one row per train at your stop: the quickest way to the destination for someone on the platform just before that train leaves. Earlier trains that reach the same connection are all listed. A train is left out only when boarding it is never the quickest way (a local that the next express overtakes), or when it saves a transfer at a cost of more than 8 minutes each.
 - A feed more than 5 minutes old is not used.
 
 The decoder (`src/lib/feed.ts`, `src/lib/pb.ts`) is hand-written for the few fields needed, including the NYCT extension that says whether a train is assigned. Tests compare it field by field with `gtfs-realtime-bindings`.
 
 ## Tests
 
-`npm run check` runs 91 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
+`npm run check` runs 108 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
 
 - every option on 300 random station pairs is checked leg by leg against the raw feed and the transfer rules;
 - results for up to one transfer are compared with a separate brute-force search on 150 pairs;

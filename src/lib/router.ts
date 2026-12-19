@@ -356,3 +356,59 @@ export function plan(net: Network, set: TripSet, q: PlanQuery): Journey[] {
   kept.sort((x, y) => x.dep - y.dep || x.arr - y.arr || x.transfers - y.transfers);
   return kept.slice(0, maxResults);
 }
+
+/**
+ * The next trains to board at the origin, in order of departure: the board.
+ *
+ * Each row answers "if I am on the platform just before this train leaves,
+ * is it the one to take, and when do I arrive?". Unlike `plan`, an earlier
+ * train is kept even when a later one reaches the same connection, because
+ * someone already on the way wants to see every train they could still step
+ * onto. A train is left out only when boarding it is never the quickest way
+ * (a local that the next express overtakes), or when it saves a transfer at
+ * too high a cost in time.
+ */
+export function departures(net: Network, set: TripSet, q: PlanQuery): Journey[] {
+  const from = q.from.map((id) => net.indexOf(id)).filter((i) => i >= 0);
+  const to = q.to.map((id) => net.indexOf(id)).filter((i) => i >= 0);
+  if (!from.length || !to.length) return [];
+  const extra = q.extraTransferSec ?? 0;
+  const maxTransfers = q.maxTransfers ?? 2;
+  const end = q.ready + (q.horizonSec ?? 3600);
+  const maxResults = q.maxResults ?? 5;
+
+  // Best journey per first train. Trip ids repeat in the feeds, so the train id is part of the key.
+  const byTrain = new Map<string, Journey>();
+  let t = q.ready;
+  for (let i = 0; i < 40 && t <= end; i++) {
+    const js = search(net, set, from, to, t, extra, maxTransfers);
+    if (!js.length) break;
+    let earliest = Infinity;
+    for (const j of js) {
+      const first = j.legs[0];
+      const key = first.tripId + '|' + first.trainId + '|' + first.fromStop;
+      const held = byTrain.get(key);
+      if (!held || j.arr < held.arr || (j.arr === held.arr && j.transfers < held.transfers)) byTrain.set(key, j);
+      if (j.dep < earliest) earliest = j.dep;
+    }
+    // Everything leaving up to `earliest` is now settled. Stop once enough rows are.
+    let settled = 0;
+    for (const j of byTrain.values()) if (j.dep <= earliest) settled++;
+    if (settled >= maxResults + 2) break;
+    t = earliest + 1;
+  }
+
+  const all = [...byTrain.values()].filter((j) => j.dep <= end);
+  const kept = all.filter(
+    (b) =>
+      !all.some(
+        (a) =>
+          a !== b &&
+          a.transfers > b.transfers &&
+          a.dep >= b.dep &&
+          a.arr + TRANSFER_WORTH_SEC * (a.transfers - b.transfers) <= b.arr,
+      ),
+  );
+  kept.sort((x, y) => x.dep - y.dep || x.arr - y.arr || x.transfers - y.transfers);
+  return kept.slice(0, maxResults);
+}

@@ -117,7 +117,17 @@ export function platformMinutes(data: AppData, origin: ComplexRec): number {
   return data.platform[origin.id] ?? data.settings.platformMin;
 }
 
-export type LeaveStatus = 'wait' | 'now' | 'hurry' | 'missed';
+/** A train stays on the board this long after its predicted departure. */
+export const LINGER_SEC = 30;
+
+/**
+ * Where you stand against a train's leave-by time. Passing it never removes
+ * the train: you may already be on your way, so it stays until it departs.
+ */
+export type LeaveStatus =
+  | 'wait' // two minutes or more in hand
+  | 'now' // under two minutes: time to go
+  | 'passed'; // the leave-by time has gone, the train has not
 
 export interface LeaveInfo {
   /** Latest time to set off, epoch seconds. */
@@ -130,10 +140,6 @@ export interface LeaveInfo {
 export function leaveInfo(j: Journey, walkMin: number, platformMin: number, now: number): LeaveInfo {
   const leaveBy = j.dep - (walkMin + platformMin) * 60;
   const slack = leaveBy - now;
-  let status: LeaveStatus;
-  if (slack < 0) status = 'missed';
-  else if (slack < 60) status = 'hurry';
-  else if (slack < 120) status = 'now';
-  else status = 'wait';
+  const status: LeaveStatus = slack < 0 ? 'passed' : slack < 120 ? 'now' : 'wait';
   return { leaveBy, slack, status };
 }

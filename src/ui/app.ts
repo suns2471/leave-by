@@ -1,11 +1,11 @@
 // The app: holds what is on screen, reacts to taps, and keeps train data fresh.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { leaveInfo, placeInReach, platformMinutes, resolveWalk } from '../lib/leave.ts';
+import { LINGER_SEC, placeInReach, platformMinutes, resolveWalk } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import type { FeedStatus, TrainSource } from '../lib/realtime.ts';
 import type { Journey, TripSet } from '../lib/router.ts';
-import { plan, prepareTrips } from '../lib/router.ts';
+import { departures, prepareTrips } from '../lib/router.ts';
 import { StationSearch } from '../lib/search.ts';
 import { estimateWalk, nearbyStations, straightMeters, walkMinutes } from '../lib/walk.ts';
 import type { AppData, Place, Settings, TripRef } from '../state.ts';
@@ -41,7 +41,6 @@ const REFRESH_SEC = 30;
 const MOVE_M = 15;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const journeyKey = (j: Journey) => j.legs.map((l) => `${l.tripId}|${l.trainId}|${l.fromStop}|${l.toStop}`).join('>');
 
 export class App {
   private root: HTMLElement;
@@ -66,6 +65,8 @@ export class App {
 
   /** Walk minutes typed in for the current trip, if any. */
   private override: number | null = null;
+  /** Key of the train whose stops are open on the board, or ''. */
+  private expanded = '';
   private sheet: Sheet | null = null;
   private pendingPlaceName = '';
   private scrollBefore = 0;
@@ -146,6 +147,7 @@ export class App {
       recorded: this.source.recorded,
       recordedAt: this.source.recordedAt,
       storageOk: this.storageOk,
+      expanded: this.expanded,
     };
   }
 
@@ -216,23 +218,16 @@ export class App {
       return;
     }
     const now = this.source.now();
-    const walk = this.walk()!;
-    const plat = platformMinutes(this.data, o);
-    const fresh = plan(this.net, this.set, {
+    // Every train that has not left yet, whatever its leave-by time: you may
+    // already be walking, so a passed leave-by must not hide the train.
+    this.journeys = departures(this.net, this.set, {
       from: o.stations,
       to: d.stations,
-      ready: now + (walk.minutes + plat) * 60,
+      ready: now - LINGER_SEC,
       extraTransferSec: this.data.settings.extraTransferMin * 60,
       maxTransfers: this.data.settings.maxTransfers,
       maxResults: 5,
     });
-    // Keep an option you have just missed on screen for a minute.
-    const have = new Set(fresh.map(journeyKey));
-    const justMissed = this.journeys.filter((j) => {
-      const slack = leaveInfo(j, walk.minutes, plat, now).slack;
-      return slack < 0 && slack > -60 && !have.has(journeyKey(j));
-    });
-    this.journeys = [...justMissed, ...fresh];
   }
 
   private tick(): void {
@@ -313,6 +308,7 @@ export class App {
     if (changed) {
       this.override = null;
       this.journeys = [];
+      this.expanded = '';
     }
     if (this.tripReady()) {
       const t: TripRef = { from, to };
@@ -551,6 +547,10 @@ export class App {
         return;
       case 'swap':
         this.setTrip(this.data.to, this.data.from);
+        return;
+      case 'toggle':
+        this.expanded = this.expanded === arg ? '' : arg;
+        this.renderMain();
         return;
       case 'retry':
         void this.load();
