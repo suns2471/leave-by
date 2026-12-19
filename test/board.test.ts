@@ -4,9 +4,11 @@ import type { Leg } from '../src/lib/router.ts';
 import { emptyData } from '../src/state.ts';
 import type { MainModel } from '../src/ui/views.ts';
 import {
+  fromHtml,
   heroHtml,
   journeyKey,
   leaveWhen,
+  notesHtml,
   optionsHtml,
   routeHtml,
   scrimHtml,
@@ -59,6 +61,7 @@ function model(over: Partial<MainModel> = {}): MainModel {
     storageOk: true,
     expanded: '',
     menuOpen: false,
+    geo: 'idle',
     ...over,
   };
 }
@@ -191,5 +194,66 @@ describe('the route strip', () => {
     expect(open).toContain('No routes yet');
     expect(open).toContain('data-act="route-add"');
     expect(open).not.toContain('route-reverse');
+  });
+});
+
+describe('the place boxes', () => {
+  const home = { id: 'home', name: 'Home', lat: 40.71, lon: -73.96, times: { [bedford.id]: 10 } };
+  const office = { id: 'office', name: 'Office', lat: 40.7527, lon: -73.9818, times: {} };
+  const withPlaces = (start: string) => ({ ...emptyData(), places: [home, office], start });
+  /** The label and picked state of each box, in order. */
+  const boxes = (html: string) =>
+    [...html.matchAll(/aria-checked="(true|false)"[^>]*>([^<]*)</g)].map((m) => `${m[2]}${m[1] === 'true' ? '*' : ''}`);
+
+  it('lists Here, then each place, with Add a place last', () => {
+    const html = fromHtml(model({ data: withPlaces('home') }));
+    expect(boxes(html)).toEqual(['Here', 'Home*', 'Office']);
+    expect(html.indexOf('Add a place')).toBeGreaterThan(html.indexOf('Office'));
+    expect(html).toContain('data-act="start" data-arg="office"');
+    expect(html).toContain('data-act="places"');
+  });
+
+  it('picks Here when no place is chosen, or the chosen one is gone', () => {
+    expect(boxes(fromHtml(model({ data: withPlaces('here') })))).toEqual(['Here*', 'Home', 'Office']);
+    expect(boxes(fromHtml(model({ data: withPlaces('deleted') })))).toEqual(['Here*', 'Home', 'Office']);
+    expect(boxes(fromHtml(model()))).toEqual(['Here*']);
+  });
+
+  it('shows a dash for the walk, not a number, when the picked place has no time to this station', () => {
+    const m = model({ data: withPlaces('office'), walk: { kind: 'unknown', why: 'place', place: office } });
+    const html = heroHtml(m);
+    expect(html).toContain('class="big sched" aria-label="No walk time">&mdash;<');
+    expect(html).not.toMatch(/\d+ min/);
+    expect(html).toContain('No walk time from Office to this station');
+    // Minus has nothing to count down from; plus starts a time for this trip.
+    expect(html).toMatch(/data-act="walk-dec"[^>]* disabled/);
+    expect(html).not.toMatch(/data-act="walk-inc"[^>]* disabled/);
+  });
+
+  it('says why there is no walk time from where you are', () => {
+    const hero = (over: Partial<MainModel>) => heroHtml(model({ walk: { kind: 'unknown', why: 'no-location' }, ...over }));
+    expect(hero({ geo: 'asking' })).toContain('Finding your location');
+    expect(hero({ geo: 'denied' })).toContain('Location is off for this app');
+    expect(hero({ walk: { kind: 'unknown', why: 'far' } })).toContain('You are too far from this station to walk');
+  });
+
+  it('names the place the phone is standing at when Here is picked', () => {
+    const html = heroHtml(model({ walk: { kind: 'place-set', minutes: 10, place: home, detected: true } }));
+    expect(html).toContain('class="big">10 min');
+    expect(html).toContain('You are at Home, plus 2 min to the platform');
+  });
+
+  it('still lists every train with no walk time, with a dash for leave-by and no train marked', () => {
+    const m = model({
+      walk: { kind: 'unknown', why: 'place', place: office },
+      journeys: [train(120, 'a'), train(480, 'b'), train(900, 'c')],
+    });
+    const html = optionsHtml(m);
+    expect(rowClasses(html)).toEqual(['dep nolv', 'dep nolv', 'dep nolv']);
+    expect(html.match(/class="lv"><b class="fig sched">&mdash;<\/b><\/span>/g)).toHaveLength(3);
+    expect(html).toContain('in 2 min');
+    expect(html).toContain('No leave-by time.');
+    expect(notesHtml(m)).toContain('Leave-by times need a walk time');
+    expect(notesHtml(model({ journeys: [train(120, 'a')] }))).not.toContain('Leave-by times need a walk time');
   });
 });

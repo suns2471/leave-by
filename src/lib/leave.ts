@@ -16,24 +16,43 @@ export type WalkKind =
   | 'override' // typed in for this trip
   | 'place-set' // typed into a saved place's table
   | 'place-estimate' // estimated from a saved place's coordinates
-  | 'here-estimate' // estimated from the phone's location
-  | 'unknown'; // no location and no saved place: a stand-in value
+  | 'here-estimate'; // estimated from the phone's location
 
-export interface Walk {
+/** A walk time, and where it came from. */
+export interface KnownWalk {
   kind: WalkKind;
   minutes: number;
   /** The saved place used, if any. */
   place?: Place;
   /** True when the place was picked because the phone is standing at it. */
   detected?: boolean;
-  /** True when the place was assumed: nothing better was known and it is the nearest to the station. */
-  assumed?: boolean;
   /** Estimated walking distance in metres, when estimated. */
   meters?: number;
 }
 
-/** Minutes used when nothing is known about where you are. */
-export const UNKNOWN_WALK_MIN = 5;
+/**
+ * No walk time. No number is made up to stand in for it: the page shows a
+ * dash, and leave-by times are left out until there is a real one.
+ */
+export interface UnknownWalk {
+  kind: 'unknown';
+  why:
+    | 'place' // the place you chose has no time to this station and is too far to estimate
+    | 'far' // the phone is too far from this station to walk
+    | 'no-location'; // starting from where you are, and the phone has not said where that is
+  /** The chosen place, when that is why. */
+  place?: Place;
+}
+
+export type Walk = KnownWalk | UnknownWalk;
+
+/** The minutes of a walk, or null when there is no walk time. */
+export function walkMin(w: Walk | undefined): number | null {
+  return w && w.kind !== 'unknown' ? w.minutes : null;
+}
+
+/** Where plus starts counting from when there is no walk time. */
+export const FIRST_WALK_MIN = 5;
 
 export function placeNear(places: Place[], pos: Position): Place | undefined {
   let best: Place | undefined;
@@ -56,29 +75,29 @@ export function placeInReach(place: Place, origin: ComplexRec): boolean {
   return estimateWalk(place, origin).straight <= WALK_REACH_M;
 }
 
-function fromPlace(place: Place, origin: ComplexRec, data: AppData, how: 'chosen' | 'detected' | 'assumed'): Walk {
-  const flags = { detected: how === 'detected', assumed: how === 'assumed' };
+function fromPlace(place: Place, origin: ComplexRec, data: AppData, detected: boolean): KnownWalk {
   const set = place.times[origin.id];
-  if (set !== undefined) return { kind: 'place-set', minutes: set, place, ...flags };
+  if (set !== undefined) return { kind: 'place-set', minutes: set, place, detected };
   const est = estimateWalk(place, origin, data.settings.detour);
   return {
     kind: 'place-estimate',
     minutes: walkMinutes(est.meters, data.settings.speed),
     place,
     meters: est.meters,
-    ...flags,
+    detected,
   };
 }
 
 /**
  * Picks the walk time for a trip. First match wins:
  *  1. a value typed in for this trip;
- *  2. the saved place you chose to start from;
- *  3. the phone's location: the saved place you are standing at, or an estimate;
- *  4. with no usable location, the saved place nearest the station;
- *  5. a marked stand-in.
- * A place or a location too far from the station to walk is skipped, so
- * swapping a trip's direction does not plan a walk across town.
+ *  2. the saved place you chose to start from: its own time for this station,
+ *     or an estimate when the station is within walking reach;
+ *  3. starting from where you are: the saved place the phone is standing at,
+ *     or an estimate from the phone's location.
+ * Whatever you chose is the only thing used. A place with no time for this
+ * station, or a location too far away, gives no walk time; another place is
+ * never swapped in, and no stand-in number is made up.
  */
 export function resolveWalk(
   data: AppData,
@@ -89,28 +108,18 @@ export function resolveWalk(
   if (override !== null) return { kind: 'override', minutes: override };
   if (data.start !== 'here') {
     const place = data.places.find((p) => p.id === data.start);
-    if (place && placeInReach(place, origin)) return fromPlace(place, origin, data, 'chosen');
-  }
-  if (position) {
-    const near = placeNear(data.places, position);
-    if (near && placeInReach(near, origin)) return fromPlace(near, origin, data, 'detected');
-    const est = estimateWalk(position, origin, data.settings.detour);
-    if (est.straight <= WALK_REACH_M) {
-      return { kind: 'here-estimate', minutes: walkMinutes(est.meters, data.settings.speed), meters: est.meters };
+    if (place) {
+      return placeInReach(place, origin) ? fromPlace(place, origin, data, false) : { kind: 'unknown', why: 'place', place };
     }
   }
-  let nearest: Place | undefined;
-  let nearestM = Infinity;
-  for (const p of data.places) {
-    if (!placeInReach(p, origin)) continue;
-    const m = estimateWalk(p, origin, data.settings.detour).meters;
-    if (m < nearestM) {
-      nearest = p;
-      nearestM = m;
-    }
+  if (!position) return { kind: 'unknown', why: 'no-location' };
+  const near = placeNear(data.places, position);
+  if (near && placeInReach(near, origin)) return fromPlace(near, origin, data, true);
+  const est = estimateWalk(position, origin, data.settings.detour);
+  if (est.straight <= WALK_REACH_M) {
+    return { kind: 'here-estimate', minutes: walkMinutes(est.meters, data.settings.speed), meters: est.meters };
   }
-  if (nearest) return fromPlace(nearest, origin, data, 'assumed');
-  return { kind: 'unknown', minutes: UNKNOWN_WALK_MIN };
+  return { kind: 'unknown', why: 'far' };
 }
 
 export function platformMinutes(data: AppData, origin: ComplexRec): number {

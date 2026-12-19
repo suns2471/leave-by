@@ -9,7 +9,7 @@ It is a static web app. All routing runs on the phone. There is no server, no AP
 ```
 npm install
 npm run dev        # http://127.0.0.1:5173
-npm run check      # type-check and 113 tests
+npm run check      # type-check and 121 tests
 npm run build      # the app, in dist/
 ```
 
@@ -35,24 +35,26 @@ Free GitHub Pages needs a public repository. Nothing private is in the code. Git
 
 A thin strip at the top names the route on screen. Tap it to drop down your routes and pick another; the list ends with "Add a route", which asks for a start and then an end. "Reverse this route" gives you the trip back.
 
-Under the strip are the time now and your walk to the station, with − and + to change the walk for this trip. Below that is the board: the next five trains from your stop that get you to the destination, in order of departure.
+Under the strip is a row of boxes that picks where the walk starts: "Here" for the phone's location, then one box per saved place, with "Add a place" at the right. The picked box is filled.
+
+Below the boxes are the time now and your walk to the station, with − and + to change the walk for this trip. Below that is the board: the next five trains from your stop that get you to the destination, in order of departure.
 
 - Each row reads left to right: when to leave, an arrow, the train, and when you arrive. Tap a row to see its stops and changes.
 - A train stays on the board until it departs. If its leave-by time has passed, the leave-by goes grey and counts up ("3 min ago"), but the train and its countdown stay, because you may already be walking.
 - **Yellow** marks one row only: the first train whose leave-by is under two minutes away.
 - **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train to that trip yet. The same rule applies to walk times: bold is a time you set, light is an estimate.
+- A **dash** in place of the walk means there is no walk time from the place you picked to this station. The trains are still listed, with a dash for leave-by. Pick another place, or tap + to set a time for this trip.
 - A black bar means something you should not trust blindly: a feed is missing or more than 90 seconds old.
 
 ## Walk times
 
-The first that applies wins:
+The box you pick decides where the walk starts, and nothing else is used in its place:
 
-1. A time set for this trip with the − and + buttons.
-2. The saved place you chose to start from. A place keeps its own minutes per station; stations you have not set use an estimate from the place's coordinates.
-3. The phone's location. Standing within about 150 m of a saved place uses that place's times; otherwise the walk is estimated from where you are.
-4. With no usable location, the saved place nearest the station.
+1. A time set for this trip with the − and + buttons always wins.
+2. A saved place uses its own minutes for the station. A station you have not set uses an estimate from the place's coordinates, as long as it is within 2 km.
+3. "Here" uses the phone's location. Standing within about 150 m of a saved place uses that place's times; otherwise the walk is estimated from where you are, up to 2 km.
 
-A place or a location more than 2 km from the station is skipped, so reversing a trip does not plan a walk across town.
+When none of these gives a number, the walk is a dash: the place has no time for a station that far away, the phone is too far from the station, or it has not said where it is. The app does not swap in another place or make up a stand-in number. To give a place a time for a far station, set it for the trip with +, then tap the line under the walk and choose "Keep ... for" the place.
 
 Estimates measure to the nearest station entrance. In Manhattan north of 14 St the distance follows the street grid (29° off true north). Elsewhere it is the straight line times a detour factor (1.3). Walking speed defaults to 80 m a minute. Speed, detour factor, street-to-platform time and extra transfer time are all in Settings.
 
@@ -69,7 +71,11 @@ Street-to-platform time (2 minutes unless you change it per station) is added on
 
 Checked on 14 Dec 2026: the feeds need no key, answer with `access-control-allow-origin: *` (so a browser can read them directly), are gzip-compressed (about 135 KB for all seven per refresh), and update every 5 to 10 seconds. The 42 St shuttle is in the numbered feed, the Franklin Av shuttle in the BDFM feed, the Rockaway shuttle in the ACE feed.
 
-`python3 scripts/build_data.py` rebuilds `public/data/stations.json` (standard library only). It reads the data.ny.gov tables through the portal's `/resource/` API; the older `/api/views/<id>/rows.csv` export was retired in December 2026. The file is only written after every check passes. If the weekly refresh fails, the deploy goes ahead with the station data committed here and the run shows a warning.
+`python3 scripts/build_data.py` rebuilds `public/data/stations.json` (standard library only). It reads the data.ny.gov tables through the portal's `/resource/` API; the older `/api/views/<id>/rows.csv` export was retired in December 2026. The file is only written after every check passes.
+
+The entrance table's `complex_id` is wrong on a few rows. On 18 Dec 2026 it filed four 14 St-Union Sq stairs under 34 St-Herald Sq and one Herald Sq stair under Union Sq, which made each look like a one-minute walk from the other. The build takes an entrance's station from the stop id on its row instead, leaves out any entrance more than 600 m from every platform of its station, and prints both lists.
+
+If the weekly refresh fails, the deploy goes ahead with the station data committed here and the run shows a warning.
 
 ## How routing works
 
@@ -83,7 +89,7 @@ The decoder (`src/lib/feed.ts`, `src/lib/pb.ts`) is hand-written for the few fie
 
 ## Tests
 
-`npm run check` runs 113 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
+`npm run check` runs 121 tests. The router tests use feeds recorded on Mon 14 Dec 2026 at 7:03 AM (`test/fixtures/mon-0703`):
 
 - every option on 300 random station pairs is checked leg by leg against the raw feed and the transfer rules;
 - results for up to one transfer are compared with a separate brute-force search on 150 pairs;

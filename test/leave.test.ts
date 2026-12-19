@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UNKNOWN_WALK_MIN, leaveInfo, placeNear, platformMinutes, resolveWalk } from '../src/lib/leave.ts';
+import { leaveInfo, placeNear, platformMinutes, resolveWalk, walkMin } from '../src/lib/leave.ts';
 import type { Journey } from '../src/lib/router.ts';
 import { emptyData, fromBackup, sanitize, toBackup } from '../src/state.ts';
 import type { Place } from '../src/state.ts';
@@ -20,7 +20,7 @@ describe('walk time for a trip', () => {
 
   it("uses the saved place's own minutes when you start from it", () => {
     const data = { ...emptyData(), places: [{ ...home, times: { [bedford.id]: 9 } }], start: 'home' };
-    expect(resolveWalk(data, bedford, null, null)).toMatchObject({ kind: 'place-set', minutes: 9, detected: false, assumed: false });
+    expect(resolveWalk(data, bedford, null, null)).toMatchObject({ kind: 'place-set', minutes: 9, detected: false });
   });
 
   it("estimates from the place's coordinates when no minutes were typed in", () => {
@@ -28,7 +28,7 @@ describe('walk time for a trip', () => {
     const w = resolveWalk(data, bedford, null, null);
     expect(w.kind).toBe('place-estimate');
     // 480 m x 1.3 detour at 80 m/min is 7.8 minutes.
-    expect(w.minutes).toBe(8);
+    expect(walkMin(w)).toBe(8);
   });
 
   it('switches to a saved place when the phone is standing at it', () => {
@@ -50,34 +50,42 @@ describe('walk time for a trip', () => {
     expect(w).toMatchObject({ kind: 'here-estimate', minutes: 1 });
   });
 
-  it('skips a chosen place that is too far from the station to walk', () => {
+  it('gives no walk time when the chosen place has none for this station, and never swaps in another place', () => {
     const office: Place = { id: 'office', name: 'Office', lat: 40.7527, lon: -73.9818, times: {} };
     const bryantPark = net.selectable.find((c) => c.name === '42 St-Bryant Pk/5 Av')!;
-    // Home is chosen, but the trip now starts in Midtown: the office is assumed instead.
+    // Home is chosen, but the trip starts in Midtown. The office is right there and is not used.
     const data = { ...emptyData(), places: [home, office], start: 'home' };
     const w = resolveWalk(data, bryantPark, null, null);
-    expect(w).toMatchObject({ kind: 'place-estimate', assumed: true });
-    expect(w.place?.id).toBe('office');
-    expect(w.minutes).toBeLessThan(10);
-    // With only the far place saved there is nothing sensible to assume.
-    expect(resolveWalk({ ...data, places: [home] }, bryantPark, null, null).kind).toBe('unknown');
+    expect(w).toMatchObject({ kind: 'unknown', why: 'place' });
+    expect(w.place?.id).toBe('home');
+    expect(walkMin(w)).toBeNull();
+    // Standing at the office does not change it either: the chosen place decides.
+    expect(resolveWalk(data, bryantPark, at(office), null)).toMatchObject({ kind: 'unknown', why: 'place' });
+    // Choosing the office gives its estimate.
+    const fromOffice = resolveWalk({ ...data, start: 'office' }, bryantPark, null, null);
+    expect(fromOffice).toMatchObject({ kind: 'place-estimate', detected: false });
+    expect(walkMin(fromOffice)).toBeLessThan(10);
     // A time typed in for that station keeps even a far place usable.
     const typed = { ...home, times: { [bryantPark.id]: 45 } };
     expect(resolveWalk({ ...data, places: [typed] }, bryantPark, null, null)).toMatchObject({ kind: 'place-set', minutes: 45 });
   });
 
-  it('ignores a location that is too far from the station to walk', () => {
+  it('gives no walk time from a location that is too far from the station to walk', () => {
     const bryantPark = net.selectable.find((c) => c.name === '42 St-Bryant Pk/5 Av')!;
-    expect(resolveWalk(emptyData(), bryantPark, at(home), null).kind).toBe('unknown');
+    expect(resolveWalk(emptyData(), bryantPark, at(home), null)).toEqual({ kind: 'unknown', why: 'far' });
   });
 
-  it('assumes the saved place nearest the station when location is off', () => {
+  it('gives no walk time from where you are until the phone says where that is', () => {
+    // A saved place nearby is not assumed: only a chosen place or a real location counts.
     const data = { ...emptyData(), places: [home] };
-    expect(resolveWalk(data, bedford, null, null)).toMatchObject({ kind: 'place-estimate', assumed: true, minutes: 8 });
+    expect(resolveWalk(data, bedford, null, null)).toEqual({ kind: 'unknown', why: 'no-location' });
+    expect(resolveWalk(emptyData(), bedford, null, null)).toEqual({ kind: 'unknown', why: 'no-location' });
   });
 
-  it('falls back to a marked stand-in when nothing is known', () => {
-    expect(resolveWalk(emptyData(), bedford, null, null)).toEqual({ kind: 'unknown', minutes: UNKNOWN_WALK_MIN });
+  it('still takes a value typed in for this trip when there is no walk time', () => {
+    const data = { ...emptyData(), places: [home], start: 'home' };
+    const bryantPark = net.selectable.find((c) => c.name === '42 St-Bryant Pk/5 Av')!;
+    expect(resolveWalk(data, bryantPark, null, 12)).toEqual({ kind: 'override', minutes: 12 });
   });
 
   it('reads street-to-platform minutes per station, then the default', () => {

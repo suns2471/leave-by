@@ -2,7 +2,7 @@
 // same input always draws the same page.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { LINGER_SEC, leaveInfo } from '../lib/leave.ts';
+import { LINGER_SEC, leaveInfo, walkMin } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import { isExpressVariant, routeLabel } from '../lib/network.ts';
 import type { FeedStatus } from '../lib/realtime.ts';
@@ -69,6 +69,8 @@ export interface MainModel {
   expanded: string;
   /** True while the list of routes is dropped down from the strip. */
   menuOpen: boolean;
+  /** Whether the phone has said where it is. */
+  geo: GeoState;
 }
 
 /** A stable identity for a journey from one refresh to the next. */
@@ -85,21 +87,40 @@ function quietHero(title: string, body: string): string {
   return `<section class="hero"><p class="big quiet">${esc(title)}</p><p class="plain">${body}</p></section>`;
 }
 
-/** Where the walk time comes from, and what is added to it. */
-export function walkBasis(walk: Walk, platformMin: number): string {
+/** Where the walk time comes from and what is added to it, or why there is none. */
+export function walkBasis(walk: Walk, platformMin: number, geo: GeoState = 'idle'): string {
+  if (walk.kind === 'unknown') {
+    if (walk.why === 'place') return `No walk time from ${walk.place?.name ?? 'this place'} to this station`;
+    if (walk.why === 'far') return 'You are too far from this station to walk';
+    return geo === 'denied' || geo === 'unavailable' ? geoText(geo, null) : 'Finding your location';
+  }
   const plat = platformMin === 0 ? '' : `, plus ${platformMin} min to the platform`;
   switch (walk.kind) {
     case 'override':
       return `Set for this trip${plat}`;
     case 'place-set':
-      return `From ${walk.place!.name}${plat}`;
+      return `${walk.detected ? 'You are at' : 'From'} ${walk.place!.name}${plat}`;
     case 'place-estimate':
-      return `Estimated from ${walk.place!.name}${plat}`;
-    case 'here-estimate':
-      return `Estimated from where you are${plat}`;
+      return `Estimated from ${walk.place!.name}${walk.detected ? ', where you are' : ''}${plat}`;
     default:
-      return `Not set, so ${walk.minutes} min is assumed${plat}`;
+      return `Estimated from where you are${plat}`;
   }
+}
+
+/**
+ * The boxes under the strip: where the walk starts. One is always picked,
+ * and "Add a place" sits at the far right.
+ */
+export function fromHtml(m: MainModel): string {
+  const picked = m.data.places.some((p) => p.id === m.data.start) ? m.data.start : 'here';
+  const box = (id: string, name: string, said: string) =>
+    `<button class="chip" role="radio" aria-checked="${picked === id}" data-act="start" data-arg="${esc(
+      id,
+    )}" aria-label="${esc(said)}">${esc(name)}</button>`;
+  const boxes =
+    box('here', 'Here', 'Walk from where you are now') +
+    m.data.places.map((p) => box(p.id, p.name, `Walk from ${p.name}`)).join('');
+  return `<nav class="from" aria-label="Where you walk from"><div class="chips" role="radiogroup" aria-label="Walk from">${boxes}</div><button class="chip add" data-act="places">Add a place</button></nav>`;
 }
 
 /** The top of the page: the time now and the walk to the station. */
@@ -115,16 +136,22 @@ export function heroHtml(m: MainModel): string {
     return quietHero('Same station', 'This route starts and ends at the same station. Pick another route at the top.');
   }
   if (!walk) return '';
+  const mins = walkMin(walk);
   const sure = walk.kind === 'override' || walk.kind === 'place-set';
+  // With no walk time the figure is a dash, never a made-up number.
+  const figure =
+    mins === null
+      ? `<p class="big sched" aria-label="No walk time">&mdash;</p>`
+      : `<p class="big${sure ? '' : ' sched'}">${mins} min</p>`;
   return `<section class="hero"><div class="pair"><div><p class="lab">Now</p><p class="big">${esc(
     clock(m.now),
-  )}</p></div><div><p class="lab">Walk</p><p class="big${sure ? '' : ' sched'}">${walk.minutes} min</p></div></div><div class="walkrow"><button class="basis" data-act="walk">${esc(
-    walkBasis(walk, m.platformMin),
+  )}</p></div><div><p class="lab">Walk</p>${figure}</div></div><div class="walkrow"><button class="basis" data-act="walk">${esc(
+    walkBasis(walk, m.platformMin, m.geo),
   )}</button><span class="steps"><button class="step" data-act="walk-dec" aria-label="One minute less walk"${
-    walk.minutes <= 0 ? ' disabled' : ''
-  }>&minus;</button><button class="step" data-act="walk-inc" aria-label="One minute more walk"${
-    walk.minutes >= 60 ? ' disabled' : ''
-  }>+</button></span></div></section>`;
+    mins === null || mins <= 0 ? ' disabled' : ''
+  }>&minus;</button><button class="step" data-act="walk-inc" aria-label="${
+    mins === null ? 'Set a walk time for this trip' : 'One minute more walk'
+  }"${mins !== null && mins >= 60 ? ' disabled' : ''}>+</button></span></div></section>`;
 }
 
 export function noticesHtml(m: MainModel): string {
@@ -212,21 +239,26 @@ function stopsHtml(m: MainModel, j: Journey): string {
  * `go` marks the one train it is time to leave for.
  */
 function departureHtml(m: MainModel, j: Journey, go: boolean): string {
-  const info = leaveInfo(j, m.walk!.minutes, m.platformMin, m.now);
+  const mins = walkMin(m.walk);
+  // No walk time, no leave-by: the train is still listed, with a dash where the time would be.
+  const info = mins === null ? null : leaveInfo(j, mins, m.platformMin, m.now);
   const first = j.legs[0];
   const last = j.legs[j.legs.length - 1];
   const key = journeyKey(j);
   const open = m.expanded === key;
   const changes = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 change' : `${j.transfers} changes`;
-  const leave = leaveWhen(info.slack);
   const train = trainWhen(first.dep - m.now);
-  const said = `Leave by ${clock(info.leaveBy)}, ${leave}. ${routeLabel(first.routeId)} train at ${clock(
-    first.dep,
-  )}, ${train}. Arrive ${clockUp(last.arr)}, ${changes}.`;
-  const cls = `dep${go ? ' go' : ''}${info.status === 'passed' ? ' passed' : ''}`;
+  const leaveSaid = info ? `Leave by ${clock(info.leaveBy)}, ${leaveWhen(info.slack)}.` : 'No leave-by time.';
+  const said = `${leaveSaid} ${routeLabel(first.routeId)} train at ${clock(first.dep)}, ${train}. Arrive ${clockUp(
+    last.arr,
+  )}, ${changes}.`;
+  const cls = `dep${go ? ' go' : ''}${info?.status === 'passed' ? ' passed' : ''}${info ? '' : ' nolv'}`;
+  const leaveCell = info
+    ? `${fig(clock(info.leaveBy))}<small>${leaveWhen(info.slack)}</small>`
+    : `<b class="fig sched">&mdash;</b>`;
   return `<article class="${cls}"><button class="deprow" data-act="toggle" data-arg="${esc(key)}" aria-expanded="${open}" aria-label="${esc(
     said,
-  )}"><span class="lv">${fig(clock(info.leaveBy))}<small>${leave}</small></span><span class="arrow">${ARROW}</span><span class="tr"><span>${fig(
+  )}"><span class="lv">${leaveCell}</span><span class="arrow">${ARROW}</span><span class="tr"><span>${fig(
     clock(first.dep),
     first.assigned,
   )}${lineBox(first.routeId)}</span><small>${train}</small></span><span class="ar">${fig(
@@ -268,8 +300,9 @@ export function optionsHtml(m: MainModel): string {
   }
   // Colour marks one train only: the first one it is time to leave for.
   let marked = false;
+  const mins = walkMin(walk);
   const rows = shown.map((j) => {
-    const go = !marked && leaveInfo(j, walk.minutes, m.platformMin, m.now).status === 'now';
+    const go = !marked && mins !== null && leaveInfo(j, mins, m.platformMin, m.now).status === 'now';
     if (go) marked = true;
     return departureHtml(m, j, go);
   });
@@ -282,6 +315,9 @@ export function notesHtml(m: MainModel): string {
   if (!m.loaded || !m.origin || !m.dest) return '';
   const shown = visibleJourneys(m);
   const lines: string[] = [];
+  if (shown.length && m.walk?.kind === 'unknown') {
+    lines.push('Leave-by times need a walk time. Pick another place at the top, or tap + to set one for this trip.');
+  }
   if (shown.length) lines.push('Tap a train to see its stops.');
   if (shown.some((j) => j.legs.some((l) => !l.assigned))) {
     lines.push(`Light figures such as ${fig('7:13', false)} are scheduled times. No train has been assigned yet.`);
@@ -354,7 +390,7 @@ export function scrimHtml(m: MainModel): string {
 }
 
 export function linksHtml(): string {
-  return `<nav class="links"><button class="link" data-act="places">Places and walk times</button><button class="link" data-act="settings">Settings</button></nav>`;
+  return `<nav class="links"><button class="link" data-act="settings">Settings</button></nav>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -430,19 +466,13 @@ export function geoText(geo: GeoState, pos: Position | null): string {
 }
 
 export interface WalkSheetModel {
-  data: AppData;
   origin: ComplexRec;
   walk: Walk;
   platformMin: number;
   override: number | null;
   geo: GeoState;
-  position: Position | null;
   /** The walk without any value set for this trip. */
   usual: Walk;
-  /** What "Where I am now" gives, ignoring the chosen place. */
-  hereWalk: Walk;
-  /** What each saved place gives. `walk` is null when the place is too far from this station. */
-  placeWalks: { place: Place; walk: Walk | null; meters: number }[];
 }
 
 function stepper(dec: string, inc: string, arg = '', decOff = false, incOff = false): string {
@@ -450,57 +480,30 @@ function stepper(dec: string, inc: string, arg = '', decOff = false, incOff = fa
   return `<span class="steps"><button class="step" data-act="${dec}"${a} aria-label="Less"${decOff ? ' disabled' : ''}>&minus;</button><button class="step" data-act="${inc}"${a} aria-label="More"${incOff ? ' disabled' : ''}>+</button></span>`;
 }
 
+/** The walk for this trip. Where it starts is picked with the boxes on the main page. */
 export function walkBodyHtml(w: WalkSheetModel): string {
-  const sure = (x: Walk) => x.kind === 'place-set' || x.kind === 'override';
-  const side = (x: Walk) => (x.kind === 'unknown' ? '' : `<b class="fig${sure(x) ? '' : ' sched'}">${x.minutes} min</b>`);
-  const here = w.hereWalk;
-  let hereNote = esc(geoText(w.geo, w.position));
-  if (here.detected && here.place) {
-    hereNote = `You are at ${esc(here.place.name)}, so its times are used`;
-  } else if (here.assumed && here.place) {
-    const why = w.position
-      ? 'You are too far from this station to walk'
-      : w.geo === 'denied' || w.geo === 'unavailable'
-        ? esc(geoText(w.geo, null))
-        : 'No location yet';
-    hereNote = `${why}, so ${esc(here.place.name)} is assumed`;
-  } else if (here.kind === 'unknown' && w.position) {
-    hereNote = 'You are too far from this station to walk';
-  }
-  // The chosen start only counts when it is the one actually in use.
-  const chosen = w.usual.place && !w.usual.detected && !w.usual.assumed ? w.usual.place.id : 'here';
-  let out = `<h2 class="sec">Start from</h2><div role="radiogroup" aria-label="Start from">`;
-  out += `<button class="row" role="radio" aria-checked="${chosen === 'here'}" data-act="start" data-arg="here"><span class="mark"></span><span class="main"><span class="t">Where I am now</span><span class="d">${hereNote}</span></span><span class="side">${side(
-    here,
-  )}</span></button>`;
-  for (const { place, walk, meters } of w.placeWalks) {
-    if (!walk) {
-      out += `<button class="row" role="radio" aria-checked="false" disabled><span class="mark"></span><span class="main"><span class="t">${esc(
-        place.name,
-      )}</span><span class="d">Too far from this station, ${esc(distance(meters))} on foot</span></span></button>`;
-      continue;
-    }
-    const note = walk.kind === 'place-set' ? 'Your time' : `Estimate, ${distance(walk.meters ?? 0)} on foot`;
-    out += `<button class="row" role="radio" aria-checked="${chosen === place.id}" data-act="start" data-arg="${esc(
-      place.id,
-    )}"><span class="mark"></span><span class="main"><span class="t">${esc(place.name)}</span><span class="d">${esc(note)}</span></span><span class="side">${side(walk)}</span></button>`;
-  }
-  out += `</div>`;
-
   const cur = w.walk;
-  let tripNote = 'Changing it here applies to this trip only.';
+  const mins = walkMin(cur);
+  const sure = cur.kind === 'place-set' || cur.kind === 'override';
+  const usualMin = walkMin(w.usual);
+  let tripNote = `${esc(walkBasis(w.usual, 0, w.geo))}. Changing it here applies to this trip only.`;
   if (w.override !== null) {
     tripNote = `<button class="link" data-act="walk-reset">Go back to ${
-      w.usual.kind === 'unknown' ? 'not set' : `${w.usual.minutes} min`
+      usualMin === null ? 'no walk time' : `${usualMin} min`
     }</button>`;
     if (w.usual.place) {
       tripNote += ` &nbsp; <button class="link" data-act="walk-keep">Keep ${w.override} min for ${esc(w.usual.place.name)}</button>`;
     }
   }
-  out += `<h2 class="sec">This trip</h2>`;
-  out += `<div class="adj"><span class="main"><span class="t">Walk to the station</span><span class="d">${tripNote}</span></span><span class="val${
-    sure(cur) ? '' : ' sched'
-  }">${cur.minutes} min</span>${stepper('walk-dec', 'walk-inc', '', cur.minutes <= 0, cur.minutes >= 60)}</div>`;
+  let out = `<div class="adj"><span class="main"><span class="t">Walk to the station</span><span class="d">${tripNote}</span></span><span class="val${
+    sure ? '' : ' sched'
+  }"${mins === null ? ' aria-label="No walk time"' : ''}>${mins === null ? '&mdash;' : `${mins} min`}</span>${stepper(
+    'walk-dec',
+    'walk-inc',
+    '',
+    mins === null || mins <= 0,
+    mins !== null && mins >= 60,
+  )}</div>`;
   out += `<div class="adj"><span class="main"><span class="t">Street to platform</span><span class="d">At ${esc(
     w.origin.name,
   )}. Kept for this station.</span></span><span class="val">${w.platformMin} min</span>${stepper(
@@ -510,21 +513,17 @@ export function walkBodyHtml(w: WalkSheetModel): string {
     w.platformMin <= 0,
     w.platformMin >= 15,
   )}</div>`;
-  out += `<p class="note"><button class="link" data-act="places">Add or edit places</button></p>`;
+  const place = w.usual.place;
+  const edit = place
+    ? `<button class="link" data-act="place" data-arg="${esc(place.id)}">Edit walk times from ${esc(place.name)}</button> &nbsp; `
+    : '';
+  out += `<p class="note">${edit}<button class="link" data-act="places">All places</button></p>`;
   return out;
 }
 
 export function placesBodyHtml(data: AppData, geo: GeoState, position: Position | null, message: string): string {
-  let out = '';
-  for (const p of data.places) {
-    const n = Object.keys(p.times).length;
-    const note = n === 0 ? 'Estimates only' : n === 1 ? '1 walk time set' : `${n} walk times set`;
-    out += `<button class="row" data-act="place" data-arg="${esc(p.id)}"><span class="main"><span class="t">${esc(
-      p.name,
-    )}</span><span class="d">${note}</span></span><span class="side">Edit</span></button>`;
-  }
   const canHere = geo === 'on' && position !== null;
-  out += `<div class="block"><h2 class="sec" style="padding:4px 0 8px">Add a place</h2>
+  let out = `<div class="block"><h2 class="sec" style="padding:4px 0 8px">Add a place</h2>
 <label class="visually-hidden" for="place-name">Name of the place</label>
 <input class="textin" id="place-name" maxlength="40" autocomplete="off" placeholder="Name, such as Home">
 <div class="btns"><button class="btn" data-act="place-add-here"${canHere ? '' : ' disabled'}>Add where I am now</button><button class="btn" data-act="place-add-station">Add at a station</button></div>
@@ -535,6 +534,14 @@ export function placesBodyHtml(data: AppData, geo: GeoState, position: Position 
         ? 'Stand at the place and add it, or put it at the nearest station and set the minutes yourself.'
         : esc(geoText(geo, position)) + '. You can still put the place at the nearest station and set the minutes yourself.'
   }</p></div>`;
+  if (data.places.length) out += `<h2 class="sec">Your places</h2>`;
+  for (const p of data.places) {
+    const n = Object.keys(p.times).length;
+    const note = n === 0 ? 'Estimates only' : n === 1 ? '1 walk time set' : `${n} walk times set`;
+    out += `<button class="row" data-act="place" data-arg="${esc(p.id)}"><span class="main"><span class="t">${esc(
+      p.name,
+    )}</span><span class="d">${note}</span></span><span class="side">Edit</span></button>`;
+  }
   return out;
 }
 

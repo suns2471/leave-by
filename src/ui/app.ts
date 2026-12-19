@@ -1,7 +1,7 @@
 // The app: holds what is on screen, reacts to taps, and keeps train data fresh.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { LINGER_SEC, placeInReach, platformMinutes, resolveWalk } from '../lib/leave.ts';
+import { FIRST_WALK_MIN, LINGER_SEC, platformMinutes, resolveWalk, walkMin } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import type { FeedStatus, TrainSource } from '../lib/realtime.ts';
 import type { Journey, TripSet } from '../lib/router.ts';
@@ -14,6 +14,7 @@ import type { GeoState, MainModel, PlaceRow } from './views.ts';
 import {
   DONE,
   esc,
+  fromHtml,
   heroHtml,
   notesHtml,
   noticesHtml,
@@ -91,7 +92,7 @@ export class App {
   }
 
   start(): void {
-    this.root.innerHTML = `<header id="route"></header><div id="scrim"></div><main id="page"><div id="s-hero"></div><div id="s-notices"></div><div id="s-options"></div><div id="s-notes"></div><div id="s-links"></div></main><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>`;
+    this.root.innerHTML = `<header id="route"></header><div id="scrim"></div><main id="page"><div id="s-from"></div><div id="s-hero"></div><div id="s-notices"></div><div id="s-options"></div><div id="s-notes"></div><div id="s-links"></div></main><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>`;
     this.page = this.root.querySelector('#page')!;
     this.routeEl = this.root.querySelector('#route')!;
     this.sheetEl = this.root.querySelector('#sheet')!;
@@ -153,20 +154,39 @@ export class App {
       storageOk: this.storageOk,
       expanded: this.expanded,
       menuOpen: this.menuOpen,
+      geo: this.geo,
     };
   }
 
   // ---- drawing -------------------------------------------------------------
 
-  private draw(id: string, html: string): void {
-    if (this.drawn.get(id) === html) return;
+  /** Puts the HTML in place if it differs from what is there. Returns true when it did. */
+  private draw(id: string, html: string): boolean {
+    if (this.drawn.get(id) === html) return false;
     this.drawn.set(id, html);
     const el = this.root.querySelector('#' + id);
     if (el) el.innerHTML = html;
+    return true;
   }
 
   private renderMain(): void {
     const m = this.model();
+    // Redrawing the place boxes must not jump a row that was scrolled sideways,
+    // and the picked box must not be left out of sight.
+    const boxes = () => this.page.querySelector<HTMLElement>('.chips');
+    const across = boxes()?.scrollLeft ?? 0;
+    if (this.draw('s-from', fromHtml(m))) {
+      const row = boxes();
+      const picked = row?.querySelector<HTMLElement>('[aria-checked="true"]');
+      if (row && picked) {
+        row.scrollLeft = across;
+        const edge = row.getBoundingClientRect();
+        const box = picked.getBoundingClientRect();
+        // 5px is the row's own padding, which keeps the focus ring whole.
+        if (box.left < edge.left + 5) row.scrollLeft -= edge.left + 5 - box.left;
+        else if (box.right > edge.right - 5) row.scrollLeft += box.right - (edge.right - 5);
+      }
+    }
     this.draw('s-hero', heroHtml(m));
     this.draw('s-notices', noticesHtml(m));
     this.draw('s-options', optionsHtml(m));
@@ -290,10 +310,10 @@ export class App {
     if (!first && straightMeters(this.position!, p) < MOVE_M && Math.abs(this.position!.accuracy - p.accuracy) < 20) {
       return;
     }
-    const before = this.walk()?.minutes;
+    const before = walkMin(this.walk());
     this.position = p;
     this.geo = 'on';
-    if (this.walk()?.minutes !== before) this.replan();
+    if (walkMin(this.walk()) !== before) this.replan();
     this.render();
   }
 
@@ -380,7 +400,7 @@ export class App {
       case 'walk':
         return sheetFrame(
           `Walk to ${this.origin()?.name ?? 'the station'}`,
-          'Bold times are ones you set. Light times are estimates.',
+          'A bold time is one you set. A light time is an estimate. Where the walk starts is picked with the boxes at the top of the main page.',
           this.sheetBodyHtml(),
           DONE,
         );
@@ -437,24 +457,13 @@ export class App {
       case 'walk': {
         const origin = this.origin();
         if (!origin) return '';
-        const st2 = this.data.settings;
         return walkBodyHtml({
-          data: this.data,
           origin,
           walk: this.walk()!,
           platformMin: platformMinutes(this.data, origin),
           override: this.override,
           geo: this.geo,
-          position: this.position,
           usual: resolveWalk(this.data, origin, this.position, null),
-          hereWalk: resolveWalk({ ...this.data, start: 'here' }, origin, this.position, null),
-          placeWalks: this.data.places.map((place) => ({
-            place,
-            walk: placeInReach(place, origin)
-              ? resolveWalk({ ...this.data, places: [place], start: place.id }, origin, null, null)
-              : null,
-            meters: estimateWalk(place, origin, st2.detour).meters,
-          })),
         });
       }
       case 'places':
@@ -624,7 +633,14 @@ export class App {
       case 'walk-inc': {
         const w = this.walk();
         if (!w) return;
-        this.override = clamp((this.override ?? w.minutes) + (name === 'walk-inc' ? 1 : -1), 0, 60);
+        const cur = walkMin(w);
+        if (cur === null) {
+          // Nothing to count from: plus starts a walk time for this trip, minus has nothing to do.
+          if (name === 'walk-dec') return;
+          this.override = FIRST_WALK_MIN;
+        } else {
+          this.override = clamp(cur + (name === 'walk-inc' ? 1 : -1), 0, 60);
+        }
         break;
       }
       case 'walk-reset':
@@ -688,7 +704,12 @@ export class App {
         }
         const id = this.sheet.id;
         this.data.places = this.data.places.filter((p) => p.id !== id);
-        if (this.data.start === id) this.data.start = 'here';
+        if (this.data.start === id) {
+          // The picked place is gone: the walk starts from where you are again.
+          this.data.start = 'here';
+          this.override = null;
+          this.watchLocation();
+        }
         this.persist();
         this.replan();
         this.open({ kind: 'places', message: '' });

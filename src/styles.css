@@ -10,6 +10,8 @@
   - Rules instead of cards. Everything is left-aligned.
   - A thin strip at the top names the route on screen and drops down the
     list of your routes.
+  - Under it, a row of boxes picks where the walk starts. The picked box is
+    filled, the same way an express train's box is.
 */
 
 @font-face {
@@ -174,6 +176,60 @@ button {
   margin: 0 auto;
 }
 
+/* ---- Place boxes: where the walk starts ---- */
+
+.from {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px var(--pad) 0;
+}
+
+/* The places scroll sideways when there are many; "Add a place" stays put at the right. */
+.chips {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  /* Room for the focus ring, which a scrolling box would otherwise clip. */
+  padding: 5px;
+  margin: -5px;
+}
+
+.chips::-webkit-scrollbar {
+  display: none;
+}
+
+.chip {
+  flex: none;
+  max-width: 11em;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1.5px solid var(--ink);
+  font: 600 17px/1.2 var(--name);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip[aria-checked='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* An action, not a choice: a dashed outline sets it apart from the places. */
+.chip.add {
+  border-style: dashed;
+  font-weight: 400;
+}
+
+#s-from + #s-hero .hero {
+  padding-top: 12px;
+}
+
 /* ---- Top panel: the time now and the walk to the station ---- */
 
 .hero {
@@ -327,6 +383,15 @@ button {
 .dep.passed .arrow,
 .dep.passed .lv small {
   color: var(--ink-faint);
+}
+
+/* No walk time: a dash stands where the leave-by would be, and nothing points from it. */
+.dep.nolv .lv {
+  color: var(--ink-faint);
+}
+
+.dep.nolv .arrow {
+  visibility: hidden;
 }
 
 .dep.go {
