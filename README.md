@@ -43,18 +43,18 @@ Below the boxes are the time now and your walk to the station, with − and + to
 - A train stays on the board until it departs. If its leave-by time has passed, the leave-by goes grey and counts up ("3 min ago"), but the train and its countdown stay, because you may already be walking.
 - **Yellow** marks one row only: the first train whose leave-by is under two minutes away.
 - **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train to that trip yet. The same rule applies to walk times: bold is a time you set, light is an estimate.
-- A **dash** in place of the walk means there is no walk time from the place you picked to this station. The trains are still listed, with a dash for leave-by. Pick another place, or tap + to set a time for this trip.
 - A black bar means something you should not trust blindly: a feed is missing or more than 90 seconds old.
 
 ## Walk times
 
-The box you pick decides where the walk starts, and nothing else is used in its place:
+The walk is always a number. The box you pick decides where it starts:
 
 1. A time set for this trip with the − and + buttons always wins.
-2. A saved place uses its own minutes for the station. A station you have not set uses an estimate from the place's coordinates, as long as it is within 2 km.
-3. "Here" uses the phone's location. Standing within about 150 m of a saved place uses that place's times; otherwise the walk is estimated from where you are, up to 2 km.
+2. A saved place uses its own minutes for the station. A station you have not set uses an estimate from the place's coordinates, however far away it is, so a place across town shows a long walk in light figures. Another place is never swapped in.
+3. "Here" uses the phone's location. Standing within about 150 m of a saved place uses that place's times; otherwise the walk is estimated from where you are.
+4. "Here" before the phone has said where it is uses the saved place nearest the station, if one is within 2 km, and says so. With none, it assumes 5 minutes and says so.
 
-When none of these gives a number, the walk is a dash: the place has no time for a station that far away, the phone is too far from the station, or it has not said where it is. The app does not swap in another place or make up a stand-in number. To give a place a time for a far station, set it for the trip with +, then tap the line under the walk and choose "Keep ... for" the place.
+To give a place your own time for a station that is not in its list, set it for the trip with − and +, then tap the line under the walk and choose "Keep ... for" the place.
 
 Estimates measure to the nearest station entrance. In Manhattan north of 14 St the distance follows the street grid (29° off true north). Elsewhere it is the straight line times a detour factor (1.3). Walking speed defaults to 80 m a minute. Speed, detour factor, street-to-platform time and extra transfer time are all in Settings.
 

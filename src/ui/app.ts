@@ -1,7 +1,7 @@
 // The app: holds what is on screen, reacts to taps, and keeps train data fresh.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { FIRST_WALK_MIN, LINGER_SEC, platformMinutes, resolveWalk, walkMin } from '../lib/leave.ts';
+import { LINGER_SEC, platformMinutes, resolveWalk } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import type { FeedStatus, TrainSource } from '../lib/realtime.ts';
 import type { Journey, TripSet } from '../lib/router.ts';
@@ -310,10 +310,10 @@ export class App {
     if (!first && straightMeters(this.position!, p) < MOVE_M && Math.abs(this.position!.accuracy - p.accuracy) < 20) {
       return;
     }
-    const before = walkMin(this.walk());
+    const before = this.walk()?.minutes;
     this.position = p;
     this.geo = 'on';
-    if (walkMin(this.walk()) !== before) this.replan();
+    if (this.walk()?.minutes !== before) this.replan();
     this.render();
   }
 
@@ -633,14 +633,8 @@ export class App {
       case 'walk-inc': {
         const w = this.walk();
         if (!w) return;
-        const cur = walkMin(w);
-        if (cur === null) {
-          // Nothing to count from: plus starts a walk time for this trip, minus has nothing to do.
-          if (name === 'walk-dec') return;
-          this.override = FIRST_WALK_MIN;
-        } else {
-          this.override = clamp(cur + (name === 'walk-inc' ? 1 : -1), 0, 60);
-        }
+        // An estimate from a far place can be over an hour. Minus then counts down from it; plus stops at 60.
+        this.override = clamp(w.minutes + (name === 'walk-inc' ? 1 : -1), 0, Math.max(60, w.minutes));
         break;
       }
       case 'walk-reset':

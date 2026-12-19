@@ -2,7 +2,7 @@
 // same input always draws the same page.
 
 import type { Position, Walk } from '../lib/leave.ts';
-import { LINGER_SEC, leaveInfo, walkMin } from '../lib/leave.ts';
+import { LINGER_SEC, leaveInfo } from '../lib/leave.ts';
 import type { ComplexRec, Network } from '../lib/network.ts';
 import { isExpressVariant, routeLabel } from '../lib/network.ts';
 import type { FeedStatus } from '../lib/realtime.ts';
@@ -87,23 +87,24 @@ function quietHero(title: string, body: string): string {
   return `<section class="hero"><p class="big quiet">${esc(title)}</p><p class="plain">${body}</p></section>`;
 }
 
-/** Where the walk time comes from and what is added to it, or why there is none. */
+/** Where the walk time comes from, and what is added to it. */
 export function walkBasis(walk: Walk, platformMin: number, geo: GeoState = 'idle'): string {
-  if (walk.kind === 'unknown') {
-    if (walk.why === 'place') return `No walk time from ${walk.place?.name ?? 'this place'} to this station`;
-    if (walk.why === 'far') return 'You are too far from this station to walk';
-    return geo === 'denied' || geo === 'unavailable' ? geoText(geo, null) : 'Finding your location';
-  }
   const plat = platformMin === 0 ? '' : `, plus ${platformMin} min to the platform`;
+  // Starting from where you are, before the phone has said where that is.
+  const noFix = geo === 'denied' || geo === 'unavailable' ? 'Location is off' : 'No location yet';
   switch (walk.kind) {
     case 'override':
       return `Set for this trip${plat}`;
     case 'place-set':
+      if (walk.assumed) return `${noFix}, so ${walk.place!.name} is used${plat}`;
       return `${walk.detected ? 'You are at' : 'From'} ${walk.place!.name}${plat}`;
     case 'place-estimate':
+      if (walk.assumed) return `${noFix}, so an estimate from ${walk.place!.name} is used${plat}`;
       return `Estimated from ${walk.place!.name}${walk.detected ? ', where you are' : ''}${plat}`;
-    default:
+    case 'here-estimate':
       return `Estimated from where you are${plat}`;
+    default:
+      return `${noFix}, so ${walk.minutes} min is assumed${plat}`;
   }
 }
 
@@ -136,22 +137,16 @@ export function heroHtml(m: MainModel): string {
     return quietHero('Same station', 'This route starts and ends at the same station. Pick another route at the top.');
   }
   if (!walk) return '';
-  const mins = walkMin(walk);
   const sure = walk.kind === 'override' || walk.kind === 'place-set';
-  // With no walk time the figure is a dash, never a made-up number.
-  const figure =
-    mins === null
-      ? `<p class="big sched" aria-label="No walk time">&mdash;</p>`
-      : `<p class="big${sure ? '' : ' sched'}">${mins} min</p>`;
   return `<section class="hero"><div class="pair"><div><p class="lab">Now</p><p class="big">${esc(
     clock(m.now),
-  )}</p></div><div><p class="lab">Walk</p>${figure}</div></div><div class="walkrow"><button class="basis" data-act="walk">${esc(
+  )}</p></div><div><p class="lab">Walk</p><p class="big${sure ? '' : ' sched'}${walk.minutes >= 100 ? ' long' : ''}">${walk.minutes} min</p></div></div><div class="walkrow"><button class="basis" data-act="walk">${esc(
     walkBasis(walk, m.platformMin, m.geo),
   )}</button><span class="steps"><button class="step" data-act="walk-dec" aria-label="One minute less walk"${
-    mins === null || mins <= 0 ? ' disabled' : ''
-  }>&minus;</button><button class="step" data-act="walk-inc" aria-label="${
-    mins === null ? 'Set a walk time for this trip' : 'One minute more walk'
-  }"${mins !== null && mins >= 60 ? ' disabled' : ''}>+</button></span></div></section>`;
+    walk.minutes <= 0 ? ' disabled' : ''
+  }>&minus;</button><button class="step" data-act="walk-inc" aria-label="One minute more walk"${
+    walk.minutes >= 60 ? ' disabled' : ''
+  }>+</button></span></div></section>`;
 }
 
 export function noticesHtml(m: MainModel): string {
@@ -239,26 +234,21 @@ function stopsHtml(m: MainModel, j: Journey): string {
  * `go` marks the one train it is time to leave for.
  */
 function departureHtml(m: MainModel, j: Journey, go: boolean): string {
-  const mins = walkMin(m.walk);
-  // No walk time, no leave-by: the train is still listed, with a dash where the time would be.
-  const info = mins === null ? null : leaveInfo(j, mins, m.platformMin, m.now);
+  const info = leaveInfo(j, m.walk!.minutes, m.platformMin, m.now);
   const first = j.legs[0];
   const last = j.legs[j.legs.length - 1];
   const key = journeyKey(j);
   const open = m.expanded === key;
   const changes = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 change' : `${j.transfers} changes`;
+  const leave = leaveWhen(info.slack);
   const train = trainWhen(first.dep - m.now);
-  const leaveSaid = info ? `Leave by ${clock(info.leaveBy)}, ${leaveWhen(info.slack)}.` : 'No leave-by time.';
-  const said = `${leaveSaid} ${routeLabel(first.routeId)} train at ${clock(first.dep)}, ${train}. Arrive ${clockUp(
-    last.arr,
-  )}, ${changes}.`;
-  const cls = `dep${go ? ' go' : ''}${info?.status === 'passed' ? ' passed' : ''}${info ? '' : ' nolv'}`;
-  const leaveCell = info
-    ? `${fig(clock(info.leaveBy))}<small>${leaveWhen(info.slack)}</small>`
-    : `<b class="fig sched">&mdash;</b>`;
+  const said = `Leave by ${clock(info.leaveBy)}, ${leave}. ${routeLabel(first.routeId)} train at ${clock(
+    first.dep,
+  )}, ${train}. Arrive ${clockUp(last.arr)}, ${changes}.`;
+  const cls = `dep${go ? ' go' : ''}${info.status === 'passed' ? ' passed' : ''}`;
   return `<article class="${cls}"><button class="deprow" data-act="toggle" data-arg="${esc(key)}" aria-expanded="${open}" aria-label="${esc(
     said,
-  )}"><span class="lv">${leaveCell}</span><span class="arrow">${ARROW}</span><span class="tr"><span>${fig(
+  )}"><span class="lv">${fig(clock(info.leaveBy))}<small>${leave}</small></span><span class="arrow">${ARROW}</span><span class="tr"><span>${fig(
     clock(first.dep),
     first.assigned,
   )}${lineBox(first.routeId)}</span><small>${train}</small></span><span class="ar">${fig(
@@ -300,9 +290,8 @@ export function optionsHtml(m: MainModel): string {
   }
   // Colour marks one train only: the first one it is time to leave for.
   let marked = false;
-  const mins = walkMin(walk);
   const rows = shown.map((j) => {
-    const go = !marked && mins !== null && leaveInfo(j, mins, m.platformMin, m.now).status === 'now';
+    const go = !marked && leaveInfo(j, walk.minutes, m.platformMin, m.now).status === 'now';
     if (go) marked = true;
     return departureHtml(m, j, go);
   });
@@ -315,9 +304,6 @@ export function notesHtml(m: MainModel): string {
   if (!m.loaded || !m.origin || !m.dest) return '';
   const shown = visibleJourneys(m);
   const lines: string[] = [];
-  if (shown.length && m.walk?.kind === 'unknown') {
-    lines.push('Leave-by times need a walk time. Pick another place at the top, or tap + to set one for this trip.');
-  }
   if (shown.length) lines.push('Tap a train to see its stops.');
   if (shown.some((j) => j.legs.some((l) => !l.assigned))) {
     lines.push(`Light figures such as ${fig('7:13', false)} are scheduled times. No train has been assigned yet.`);
@@ -483,27 +469,17 @@ function stepper(dec: string, inc: string, arg = '', decOff = false, incOff = fa
 /** The walk for this trip. Where it starts is picked with the boxes on the main page. */
 export function walkBodyHtml(w: WalkSheetModel): string {
   const cur = w.walk;
-  const mins = walkMin(cur);
   const sure = cur.kind === 'place-set' || cur.kind === 'override';
-  const usualMin = walkMin(w.usual);
   let tripNote = `${esc(walkBasis(w.usual, 0, w.geo))}. Changing it here applies to this trip only.`;
   if (w.override !== null) {
-    tripNote = `<button class="link" data-act="walk-reset">Go back to ${
-      usualMin === null ? 'no walk time' : `${usualMin} min`
-    }</button>`;
+    tripNote = `<button class="link" data-act="walk-reset">Go back to ${w.usual.minutes} min</button>`;
     if (w.usual.place) {
       tripNote += ` &nbsp; <button class="link" data-act="walk-keep">Keep ${w.override} min for ${esc(w.usual.place.name)}</button>`;
     }
   }
   let out = `<div class="adj"><span class="main"><span class="t">Walk to the station</span><span class="d">${tripNote}</span></span><span class="val${
     sure ? '' : ' sched'
-  }"${mins === null ? ' aria-label="No walk time"' : ''}>${mins === null ? '&mdash;' : `${mins} min`}</span>${stepper(
-    'walk-dec',
-    'walk-inc',
-    '',
-    mins === null || mins <= 0,
-    mins !== null && mins >= 60,
-  )}</div>`;
+  }">${cur.minutes} min</span>${stepper('walk-dec', 'walk-inc', '', cur.minutes <= 0, cur.minutes >= 60)}</div>`;
   out += `<div class="adj"><span class="main"><span class="t">Street to platform</span><span class="d">At ${esc(
     w.origin.name,
   )}. Kept for this station.</span></span><span class="val">${w.platformMin} min</span>${stepper(

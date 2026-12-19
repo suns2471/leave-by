@@ -219,22 +219,24 @@ describe('the place boxes', () => {
     expect(boxes(fromHtml(model()))).toEqual(['Here*']);
   });
 
-  it('shows a dash for the walk, not a number, when the picked place has no time to this station', () => {
-    const m = model({ data: withPlaces('office'), walk: { kind: 'unknown', why: 'place', place: office } });
+  it('shows an estimate in light figures, never a dash, when the picked place has no time set for this station', () => {
+    const m = model({ data: withPlaces('office'), walk: { kind: 'place-estimate', minutes: 74, place: office, meters: 4550 } });
     const html = heroHtml(m);
-    expect(html).toContain('class="big sched" aria-label="No walk time">&mdash;<');
-    expect(html).not.toMatch(/\d+ min/);
-    expect(html).toContain('No walk time from Office to this station');
-    // Minus has nothing to count down from; plus starts a time for this trip.
-    expect(html).toMatch(/data-act="walk-dec"[^>]* disabled/);
-    expect(html).not.toMatch(/data-act="walk-inc"[^>]* disabled/);
+    expect(html).toContain('class="big sched">74 min');
+    expect(html).toContain('Estimated from Office, plus 2 min to the platform');
+    expect(html).not.toContain('mdash');
+    // Minus counts down from the estimate; plus stops at an hour.
+    expect(html).not.toMatch(/data-act="walk-dec"[^>]* disabled/);
+    expect(html).toMatch(/data-act="walk-inc"[^>]* disabled/);
   });
 
-  it('says why there is no walk time from where you are', () => {
-    const hero = (over: Partial<MainModel>) => heroHtml(model({ walk: { kind: 'unknown', why: 'no-location' }, ...over }));
-    expect(hero({ geo: 'asking' })).toContain('Finding your location');
-    expect(hero({ geo: 'denied' })).toContain('Location is off for this app');
-    expect(hero({ walk: { kind: 'unknown', why: 'far' } })).toContain('You are too far from this station to walk');
+  it('says what is used when starting from here with no location', () => {
+    const hero = (over: Partial<MainModel>) => heroHtml(model(over));
+    const assumed = { kind: 'place-set' as const, minutes: 10, place: home, assumed: true };
+    expect(hero({ geo: 'asking', walk: assumed })).toContain('No location yet, so Home is used, plus 2 min to the platform');
+    expect(hero({ geo: 'denied', walk: assumed })).toContain('Location is off, so Home is used');
+    expect(hero({ geo: 'denied', walk: { kind: 'unknown', minutes: 5 } })).toContain('Location is off, so 5 min is assumed');
+    expect(hero({ walk: { kind: 'here-estimate', minutes: 4 } })).toContain('Estimated from where you are');
   });
 
   it('names the place the phone is standing at when Here is picked', () => {
@@ -243,17 +245,15 @@ describe('the place boxes', () => {
     expect(html).toContain('You are at Home, plus 2 min to the platform');
   });
 
-  it('still lists every train with no walk time, with a dash for leave-by and no train marked', () => {
+  it('gives every train a leave-by time even when the walk is a long estimate', () => {
     const m = model({
-      walk: { kind: 'unknown', why: 'place', place: office },
+      walk: { kind: 'place-estimate', minutes: 74, place: office },
       journeys: [train(120, 'a'), train(480, 'b'), train(900, 'c')],
     });
     const html = optionsHtml(m);
-    expect(rowClasses(html)).toEqual(['dep nolv', 'dep nolv', 'dep nolv']);
-    expect(html.match(/class="lv"><b class="fig sched">&mdash;<\/b><\/span>/g)).toHaveLength(3);
-    expect(html).toContain('in 2 min');
-    expect(html).toContain('No leave-by time.');
-    expect(notesHtml(m)).toContain('Leave-by times need a walk time');
-    expect(notesHtml(model({ journeys: [train(120, 'a')] }))).not.toContain('Leave-by times need a walk time');
+    expect(rowClasses(html)).toEqual(['dep passed', 'dep passed', 'dep passed']);
+    expect(html).not.toContain('mdash');
+    expect(html.match(/<small>\d+ min ago<\/small>/g)).toHaveLength(3);
+    expect(notesHtml(m)).not.toContain('walk time');
   });
 });

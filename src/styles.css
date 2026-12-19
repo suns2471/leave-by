@@ -260,6 +260,12 @@ button {
   font-weight: 300;
 }
 
+/* A walk of 100 minutes or more, estimated from a place across town, is set smaller so three digits fit. */
+.hero .big.long {
+  font-size: min(11vw, 58.6px);
+  padding-top: min(2.5vw, 13.4px);
+}
+
 .hero .big.quiet {
   font-size: min(11.5vw, 60px);
   line-height: 1.02;
@@ -383,15 +389,6 @@ button {
 .dep.passed .arrow,
 .dep.passed .lv small {
   color: var(--ink-faint);
-}
-
-/* No walk time: a dash stands where the leave-by would be, and nothing points from it. */
-.dep.nolv .lv {
-  color: var(--ink-faint);
-}
-
-.dep.nolv .arrow {
-  visibility: hidden;
 }
 
 .dep.go {
