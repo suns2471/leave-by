@@ -5,6 +5,9 @@ import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 
 const PREVIEW = process.env.VITE_DEMO === '1';
+/** When this build was made. The page carries it, and so does version.json on the site, so an installed copy can tell it is behind. */
+const BUILD_MS = Date.now();
+const BUILD = BUILD_MS.toString(36);
 
 function walk(dir: string, base = dir): string[] {
   const out: string[] = [];
@@ -17,9 +20,15 @@ function walk(dir: string, base = dir): string[] {
 }
 
 /**
- * Writes sw.js after the build. The worker keeps the app and its station data
- * on the phone so it opens without a network. Live feeds are on another
- * origin and are never cached.
+ * Writes sw.js and version.json after the build. The worker keeps the app and
+ * its station data on the phone so it opens without a network. Live feeds are
+ * on another origin and are never cached.
+ *
+ * The site lets a phone reuse any file for ten minutes. A new worker must not
+ * fill its store from those reused copies, or it keeps the previous build's
+ * index.html and the app never moves on. So every file it stores is fetched
+ * from the network ('reload'). version.json is never stored: the page reads
+ * it fresh to see whether the site has a newer build.
  */
 function serviceWorker(): Plugin {
   let outDir = 'dist';
@@ -31,7 +40,8 @@ function serviceWorker(): Plugin {
     },
     closeBundle() {
       if (PREVIEW || !fs.existsSync(outDir)) return;
-      const files = walk(outDir).filter((f) => f !== 'sw.js' && !f.endsWith('.map'));
+      fs.writeFileSync(path.join(outDir, 'version.json'), JSON.stringify({ build: BUILD }));
+      const files = walk(outDir).filter((f) => f !== 'sw.js' && f !== 'version.json' && !f.endsWith('.map'));
       const hash = createHash('sha256');
       for (const f of files) hash.update(f).update(fs.readFileSync(path.join(outDir, f)));
       const version = hash.digest('hex').slice(0, 12);
@@ -44,7 +54,8 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(FILES))
+      // 'reload' skips the phone's own ten-minute copies, so the store is this build and nothing older.
+      .then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -110,6 +121,7 @@ function previewMeta(): Plugin {
 export default defineConfig({
   // Relative paths so the build works from any folder, such as a GitHub Pages project site.
   base: './',
+  define: { __BUILD__: JSON.stringify(BUILD), __BUILD_MS__: String(BUILD_MS) },
   plugins: [serviceWorker(), previewFonts(), previewMeta()],
   // The preview needs only the station data from public/; it gets copied by the build script.
   publicDir: PREVIEW ? false : 'public',

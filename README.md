@@ -31,6 +31,10 @@ Free GitHub Pages needs a public repository. Nothing private is in the code. Git
 
 **Then on the iPhone:** open the address in Safari, Share, "Add to Home Screen". It opens full screen and works without a network for everything except live train times.
 
+**Updates:** the installed app keeps a copy of itself on the phone and opens from that copy. Each time it is opened or comes back to the front it reads `version.json` from the site; if the site has a newer build it fetches it and reloads itself, unless a sheet is open, in which case it waits for the sheet to close. Nothing needs to be closed twice or added to the home screen again. Settings shows when the running copy was built.
+
+GitHub Pages lets a browser reuse any file for ten minutes (`cache-control: max-age=600`). Until 18 Dec 2026 a new worker filled its store through that ten-minute copy, so a deploy soon after the app was opened left the old `index.html` in the new store and the app stuck on the old build. The worker now fetches everything it stores from the network, and is registered at an address that names its build.
+
 ## What the screen means
 
 A thin strip at the top names the route on screen. Tap it to drop down your routes and pick another; the list ends with "Add a route", which asks for a start and then an end. "Reverse this route" gives you the trip back.
@@ -97,6 +101,7 @@ The decoder (`src/lib/feed.ts`, `src/lib/pb.ts`) is hand-written for the few fie
 
 ## Not done, or not verified
 
+- The update path was reproduced and tested in desktop Chrome against a local server that sends the same ten-minute cache header as GitHub Pages. It has not been checked in Safari.
 - Not run on a real iPhone. Home-screen install, the status-bar colour and location prompts were only exercised in desktop Chrome at phone size.
 - Not compared with station countdown clocks or another app at the same moment. The workplan's one-week trial is how to tune walking speed and transfer allowances.
 - No service alerts, elevator outages, buses, Staten Island Railway, or "depart at" planning. No walk time at the destination end.
