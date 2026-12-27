@@ -41,26 +41,26 @@ A thin strip at the top names the route on screen. Tap it to drop down your rout
 
 Under the strip is a row of boxes that picks where the walk starts: "Here" for the phone's location, then one box per saved place, with "Add a place" at the right. The picked box is filled.
 
-Below the boxes are the time now and your walk to the station, with − and + to change the walk for this trip. Below that is the board: the next five trains from your stop that get you to the destination, in order of departure.
+Below the boxes are the time now and your walk to the station, with − and + to change the walk for now. Below that is the board: the next five trains from your stop that get you to the destination, in order of departure.
 
-- Each row reads left to right: when to leave, an arrow, the train, and when you arrive. Tap a row to see its stops and changes.
+- Each row reads left to right: when to leave, an arrow, the train, and when you arrive. Tap a row to see its stops and transfers.
 - A train stays on the board until it departs. If its leave-by time has passed, the leave-by goes grey and counts up ("3 min ago"), but the train and its countdown stay, because you may already be walking.
 - **Yellow** marks one row only: the first train whose leave-by is under two minutes away.
-- **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train to that trip yet. The same rule applies to walk times: bold is a time you set, light is an estimate.
+- **Bold figures** are trains on the move. **Light figures** are scheduled times: the MTA has not assigned a train yet, and the word "scheduled" sits under the time. The same rule applies to walk times: bold is a time you set, light is an estimate.
 - A black bar means something you should not trust blindly: a feed is missing or more than 90 seconds old.
 
 ## Walk times
 
 The walk is always a number. The box you pick decides where it starts:
 
-1. A time set for this trip with the − and + buttons always wins.
+1. A time set with the − and + buttons always wins, until you switch route or place.
 2. A saved place uses its own minutes for the station. A station you have not set uses an estimate from the place's coordinates, however far away it is, so a place across town shows a long walk in light figures. Another place is never swapped in.
 3. "Here" uses the phone's location. Standing within about 150 m of a saved place uses that place's times; otherwise the walk is estimated from where you are.
 4. "Here" before the phone has said where it is uses the saved place nearest the station, if one is within 2 km, and says so. With none, it assumes 5 minutes and says so.
 
-To give a place your own time for a station that is not in its list, set it for the trip with − and +, then tap the line under the walk and choose "Keep ... for" the place.
+To give a place your own time for a station that is not in its list, set it with − and +, then tap the line under the walk and choose "Keep ... for" the place.
 
-Estimates measure to the nearest station entrance. In Manhattan north of 14 St the distance follows the street grid (29° off true north). Elsewhere it is the straight line times a detour factor (1.3). Walking speed defaults to 80 m a minute. Speed, detour factor, street-to-platform time and extra transfer time are all in Settings.
+Estimates measure to the nearest station entrance. In Manhattan north of 14 St the distance follows the street grid (29° off true north). Elsewhere it is the straight line times a detour factor (1.3). Walking speed defaults to 80 m a minute. Speed, detour (shown as a percentage), street-to-platform time and extra transfer time are all in Settings.
 
 Street-to-platform time (2 minutes unless you change it per station) is added on top of the walk.
 

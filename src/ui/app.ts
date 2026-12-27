@@ -400,21 +400,21 @@ export class App {
       case 'walk':
         return sheetFrame(
           `Walk to ${this.origin()?.name ?? 'the station'}`,
-          'A bold time is one you set. A light time is an estimate. Where the walk starts is picked with the boxes at the top of the main page.',
+          '',
           this.sheetBodyHtml(),
           DONE,
         );
       case 'places':
         return sheetFrame(
           'Places',
-          'A place is somewhere you start from, such as home or the office. Each one keeps its own walk times.',
+          '',
           this.sheetBodyHtml(),
           DONE,
         );
       case 'place':
         return sheetFrame(
           this.place(s.id)?.name ?? 'Place',
-          'Walk times from here. Set the ones you know. Bold times are yours and light times are estimates.',
+          '',
           this.sheetBodyHtml(),
           `<button class="btn" data-act="places">All places</button>${DONE}`,
         );
@@ -855,7 +855,7 @@ export class App {
       const box = this.sheetEl.querySelector<HTMLTextAreaElement>('#restore-text');
       if (box) box.value = '';
       const places = data.places.length === 1 ? '1 place' : `${data.places.length} places`;
-      const trips = data.saved.length === 1 ? '1 saved trip' : `${data.saved.length} saved trips`;
+      const trips = data.saved.length === 1 ? '1 route' : `${data.saved.length} routes`;
       this.settingsMessage(`Restored ${places} and ${trips}.`);
       if (this.tripReady()) void this.load();
     } catch (err) {

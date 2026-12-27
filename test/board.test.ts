@@ -121,6 +121,17 @@ describe('the board', () => {
     expect(trainWhen(-10)).toBe('now');
   });
 
+  it('says in words when a time is scheduled rather than live', () => {
+    const a = train(600, 'a');
+    a.legs[0].assigned = false;
+    const html = optionsHtml(model({ journeys: [a], expanded: journeyKey(a) }));
+    expect(html).toContain('<small>in 10 min, scheduled</small>');
+    expect(html).toContain('<small>scheduled<br>direct</small>');
+    expect(html).toContain('Scheduled, no train assigned yet');
+    expect(html).toMatch(/aria-label="[^"]*in 10 min, scheduled\. Arrive [^"]*, scheduled, direct\."/);
+    expect(optionsHtml(model({ journeys: [train(600, 'b')] }))).not.toContain('cheduled');
+  });
+
   it('says so when no train is coming, and while trains are loading', () => {
     expect(optionsHtml(model())).toContain('No trains found');
     expect(optionsHtml(model({ loaded: false }))).toContain('Checking trains');
@@ -134,7 +145,7 @@ describe('the top of the page', () => {
     expect(html).toContain('>Now<');
     expect(html).toContain('>Walk<');
     expect(html).toContain('5 min');
-    expect(html).toContain('Set for this trip, plus 2 min to the platform');
+    expect(html).toContain('Set for now, plus 2 min to the platform');
     expect(html).toMatch(/class="big">\d{1,2}:\d{2}</);
   });
 

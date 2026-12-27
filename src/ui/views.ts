@@ -94,7 +94,7 @@ export function walkBasis(walk: Walk, platformMin: number, geo: GeoState = 'idle
   const noFix = geo === 'denied' || geo === 'unavailable' ? 'Location is off' : 'No location yet';
   switch (walk.kind) {
     case 'override':
-      return `Set for this trip${plat}`;
+      return `Set for now${plat}`;
     case 'place-set':
       if (walk.assumed) return `${noFix}, so ${walk.place!.name} is used${plat}`;
       return `${walk.detected ? 'You are at' : 'From'} ${walk.place!.name}${plat}`;
@@ -186,6 +186,9 @@ export function towards(net: Network, leg: Leg): string {
 const ARROW =
   '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 9h15M11 4l5 5-5 5"/></svg>';
 
+const CARET =
+  '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5l5 5 5-5"/></svg>';
+
 /** "in 6 min", "now", "just passed" or "3 min ago" for a leave-by time. */
 export function leaveWhen(slack: number): string {
   if (slack >= 60) return `in ${Math.floor(slack / 60)} min`;
@@ -210,9 +213,10 @@ function stopsHtml(m: MainModel, j: Journey): string {
       // Name the arrival station only when it reads differently from the one you board at.
       const arriveAt = m.net.station(prev.to)?.name ?? '';
       const where = arriveAt === name ? '' : ` at ${esc(arriveAt)}`;
-      subs.push(`Arrive ${esc(clockUp(prev.arr))}${where}, ${esc(minutes(leg.dep - prev.arr))} to change`);
+      subs.push(`Arrive ${esc(clockUp(prev.arr))}${where}, ${esc(minutes(leg.dep - prev.arr))} to transfer`);
     }
     subs.push(esc(towards(m.net, leg)));
+    if (!leg.assigned) subs.push('Scheduled, no train assigned yet');
     rows.push(
       `<li class="stop">${lineBox(leg.routeId)}<span class="nm">${esc(name)}</span><span class="dots"></span>${fig(
         clock(leg.dep),
@@ -224,7 +228,7 @@ function stopsHtml(m: MainModel, j: Journey): string {
   rows.push(
     `<li class="stop"><i class="ln blank" aria-hidden="true"></i><span class="nm">${esc(
       m.net.station(last.to)?.name ?? '',
-    )}</span><span class="dots"></span>${fig(clockUp(last.arr), last.assigned)}</li>`,
+    )}</span><span class="dots"></span>${fig(clockUp(last.arr), last.assigned)}${last.assigned ? '' : '<span class="sub">Scheduled</span>'}</li>`,
   );
   return `<ol class="stops">${rows.join('')}</ol>`;
 }
@@ -239,12 +243,12 @@ function departureHtml(m: MainModel, j: Journey, go: boolean): string {
   const last = j.legs[j.legs.length - 1];
   const key = journeyKey(j);
   const open = m.expanded === key;
-  const changes = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 change' : `${j.transfers} changes`;
+  const transfers = j.transfers === 0 ? 'direct' : j.transfers === 1 ? '1 transfer' : `${j.transfers} transfers`;
   const leave = leaveWhen(info.slack);
-  const train = trainWhen(first.dep - m.now);
+  const train = `${trainWhen(first.dep - m.now)}${first.assigned ? '' : ', scheduled'}`;
   const said = `Leave by ${clock(info.leaveBy)}, ${leave}. ${routeLabel(first.routeId)} train at ${clock(
     first.dep,
-  )}, ${train}. Arrive ${clockUp(last.arr)}, ${changes}.`;
+  )}, ${train}. Arrive ${clockUp(last.arr)}${last.assigned ? '' : ', scheduled'}, ${transfers}.`;
   const cls = `dep${go ? ' go' : ''}${info.status === 'passed' ? ' passed' : ''}`;
   return `<article class="${cls}"><button class="deprow" data-act="toggle" data-arg="${esc(key)}" aria-expanded="${open}" aria-label="${esc(
     said,
@@ -254,7 +258,7 @@ function departureHtml(m: MainModel, j: Journey, go: boolean): string {
   )}${lineBox(first.routeId)}</span><small>${train}</small></span><span class="ar">${fig(
     clockUp(last.arr),
     last.assigned,
-  )}<small>${changes}</small></span></button>${open ? stopsHtml(m, j) : ''}</article>`;
+  )}<small>${last.assigned ? '' : 'scheduled<br>'}${transfers}</small></span><span class="caret${open ? ' up' : ''}">${CARET}</span></button>${open ? stopsHtml(m, j) : ''}</article>`;
 }
 
 function stateBlock(title: string, body: string, action = ''): string {
@@ -295,7 +299,7 @@ export function optionsHtml(m: MainModel): string {
     if (go) marked = true;
     return departureHtml(m, j, go);
   });
-  return `<section class="board"><p class="cols" aria-hidden="true"><span>Leave by</span><span></span><span>Train</span><span>Arrive</span></p>${rows.join(
+  return `<section class="board"><p class="cols" aria-hidden="true"><span>Leave by</span><span></span><span>Train</span><span class="ar">Arrive</span><span></span></p>${rows.join(
     '',
   )}</section>`;
 }
@@ -304,10 +308,6 @@ export function notesHtml(m: MainModel): string {
   if (!m.loaded || !m.origin || !m.dest) return '';
   const shown = visibleJourneys(m);
   const lines: string[] = [];
-  if (shown.length) lines.push('Tap a train to see its stops.');
-  if (shown.some((j) => j.legs.some((l) => !l.assigned))) {
-    lines.push(`Light figures such as ${fig('7:13', false)} are scheduled times. No train has been assigned yet.`);
-  }
   if (shown.some((j) => j.legs.some((l) => isExpressVariant(l.routeId)))) {
     lines.push('A filled box is an express train.');
   }
@@ -315,14 +315,11 @@ export function notesHtml(m: MainModel): string {
     const live = m.feeds.filter((f) => f.timestamp > 0);
     if (live.length) {
       const oldest = Math.min(...live.map((f) => f.timestamp));
-      lines.push(`Live as of ${esc(clockSeconds(oldest))}. Checked every 30 seconds while this is open.`);
+      lines.push(`Live as of ${esc(clockSeconds(oldest))}`);
     }
   }
   return lines.length ? `<section class="notes">${lines.map((l) => `<p>${l}</p>`).join('')}</section>` : '';
 }
-
-const CARET =
-  '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5l5 5 5-5"/></svg>';
 
 /** "Bedford Av -> 14 St-Union Sq", each end shortened with an ellipsis when the line is full. */
 function routeName(a: ComplexRec, b: ComplexRec): string {
@@ -364,7 +361,7 @@ export function routeHtml(m: MainModel): string {
     const reverse =
       have && origin.id !== dest.id ? `<button class="link" data-act="route-reverse">Reverse this route</button>` : '';
     out += `<div class="menu" id="routes">${
-      rows || `<p class="note">No routes yet. Add the trips you take, such as home to work.</p>`
+      rows || `<p class="note">No routes yet. Add one to see its next trains here.</p>`
     }<div class="menu-foot"><button class="btn" data-act="route-add">Add a route</button>${reverse}</div></div>`;
   }
   return out;
@@ -470,19 +467,18 @@ function stepper(dec: string, inc: string, arg = '', decOff = false, incOff = fa
 export function walkBodyHtml(w: WalkSheetModel): string {
   const cur = w.walk;
   const sure = cur.kind === 'place-set' || cur.kind === 'override';
-  let tripNote = `${esc(walkBasis(w.usual, 0, w.geo))}. Changing it here applies to this trip only.`;
+  // Under the row rather than in it, so minus and plus stay put while you tap them.
+  let acts = '';
   if (w.override !== null) {
-    tripNote = `<button class="link" data-act="walk-reset">Go back to ${w.usual.minutes} min</button>`;
+    acts = `<button class="link" data-act="walk-reset">Go back to ${w.usual.minutes} min</button>`;
     if (w.usual.place) {
-      tripNote += ` &nbsp; <button class="link" data-act="walk-keep">Keep ${w.override} min for ${esc(w.usual.place.name)}</button>`;
+      acts += `<button class="link" data-act="walk-keep">Keep ${w.override} min for ${esc(w.usual.place.name)}</button>`;
     }
   }
-  let out = `<div class="adj"><span class="main"><span class="t">Walk to the station</span><span class="d">${tripNote}</span></span><span class="val${
+  let out = `<div class="adj"><span class="main"><span class="t">Walk to the station</span><span class="d">${esc(walkBasis(cur, 0, w.geo))}</span></span><span class="val${
     sure ? '' : ' sched'
-  }">${cur.minutes} min</span>${stepper('walk-dec', 'walk-inc', '', cur.minutes <= 0, cur.minutes >= 60)}</div>`;
-  out += `<div class="adj"><span class="main"><span class="t">Street to platform</span><span class="d">At ${esc(
-    w.origin.name,
-  )}. Kept for this station.</span></span><span class="val">${w.platformMin} min</span>${stepper(
+  }">${cur.minutes} min</span>${stepper('walk-dec', 'walk-inc', '', cur.minutes <= 0, cur.minutes >= 60)}</div>${acts ? `<div class="acts">${acts}</div>` : ''}`;
+  out += `<div class="adj"><span class="main"><span class="t">Street to platform</span><span class="d">Saved for this station</span></span><span class="val">${w.platformMin} min</span>${stepper(
     'plat-dec',
     'plat-inc',
     '',
@@ -491,26 +487,23 @@ export function walkBodyHtml(w: WalkSheetModel): string {
   )}</div>`;
   const place = w.usual.place;
   const edit = place
-    ? `<button class="link" data-act="place" data-arg="${esc(place.id)}">Edit walk times from ${esc(place.name)}</button> &nbsp; `
+    ? `<button class="link" data-act="place" data-arg="${esc(place.id)}">Edit walk times from ${esc(place.name)}</button>`
     : '';
-  out += `<p class="note">${edit}<button class="link" data-act="places">All places</button></p>`;
+  out += `<div class="acts">${edit}<button class="link" data-act="places">All places</button></div>`;
   return out;
 }
 
 export function placesBodyHtml(data: AppData, geo: GeoState, position: Position | null, message: string): string {
   const canHere = geo === 'on' && position !== null;
+  const hint = message || (canHere ? '' : geoText(geo, position));
   let out = `<div class="block"><h2 class="sec" style="padding:4px 0 8px">Add a place</h2>
 <label class="visually-hidden" for="place-name">Name of the place</label>
 <input class="textin" id="place-name" maxlength="40" autocomplete="off" placeholder="Name, such as Home">
 <div class="btns"><button class="btn" data-act="place-add-here"${canHere ? '' : ' disabled'}>Add where I am now</button><button class="btn" data-act="place-add-station">Add at a station</button></div>
-<p class="msg">${
-    message
-      ? esc(message)
-      : canHere
-        ? 'Stand at the place and add it, or put it at the nearest station and set the minutes yourself.'
-        : esc(geoText(geo, position)) + '. You can still put the place at the nearest station and set the minutes yourself.'
-  }</p></div>`;
-  if (data.places.length) out += `<h2 class="sec">Your places</h2>`;
+${hint ? `<p class="msg">${esc(hint)}</p>` : ''}</div>`;
+  out += data.places.length
+    ? `<h2 class="sec">Your places</h2>`
+    : `<p class="note">Save a place you start from, such as home, to keep its walk times.</p>`;
   for (const p of data.places) {
     const n = Object.keys(p.times).length;
     const note = n === 0 ? 'Estimates only' : n === 1 ? '1 walk time set' : `${n} walk times set`;
@@ -571,8 +564,8 @@ export function settingsBodyHtml(
   const download = recorded ? '' : '<button class="btn" data-act="backup-download">Download backup</button>';
   const s = data.settings;
   const mph = ((s.speed * 60) / 1609.34).toFixed(1);
-  const adj = (key: string, title: string, note: string, value: string, lo: boolean, hi: boolean) =>
-    `<div class="adj"><span class="main"><span class="t">${title}</span><span class="d">${note}</span></span><span class="val">${value}</span>${stepper(
+  const adj = (key: string, title: string, value: string, lo: boolean, hi: boolean) =>
+    `<div class="adj"><span class="main"><span class="t">${title}</span></span><span class="val">${value}</span>${stepper(
       'set-dec',
       'set-inc',
       key,
@@ -580,21 +573,20 @@ export function settingsBodyHtml(
       hi,
     )}</div>`;
   let out = '';
-  out += adj('speed', 'Walking speed', `${mph} mph. Used for estimates, not for times you set.`, `${s.speed} m/min`, s.speed <= 40, s.speed >= 140);
-  out += adj('platformMin', 'Street to platform', 'For stations without a value of their own.', `${s.platformMin} min`, s.platformMin <= 0, s.platformMin >= 15);
-  out += adj('extraTransferMin', 'Extra time per transfer', 'Added on top of the MTA’s minimum for each change.', `${s.extraTransferMin} min`, s.extraTransferMin <= 0, s.extraTransferMin >= 10);
-  out += adj('maxTransfers', 'Most transfers', 'Trips with more changes are left out.', String(s.maxTransfers), s.maxTransfers <= 0, s.maxTransfers >= 2);
+  out += adj('speed', 'Walking speed', `${mph} mph`, s.speed <= 40, s.speed >= 140);
+  out += adj('platformMin', 'Usual street to platform', `${s.platformMin} min`, s.platformMin <= 0, s.platformMin >= 15);
+  out += adj('extraTransferMin', 'Extra time per transfer', `${s.extraTransferMin} min`, s.extraTransferMin <= 0, s.extraTransferMin >= 10);
+  out += adj('maxTransfers', 'Most transfers', String(s.maxTransfers), s.maxTransfers <= 0, s.maxTransfers >= 2);
   out += adj(
     'detour',
-    'Detour factor',
-    'Estimates multiply the straight line by this, except on Manhattan’s grid above 14 St.',
-    `&times;${s.detour.toFixed(2)}`,
+    'Detour in walk estimates',
+    `+${Math.round((s.detour - 1) * 100)}%`,
     s.detour <= 1,
     s.detour >= 2,
   );
 
   out += `<h2 class="sec">Backup</h2><div class="block" style="padding-top:0">
-<p class="msg" style="margin-top:0">Places, walk times and saved trips live only on this phone. A backup is a small file you can restore from.</p>
+<p class="msg" style="margin-top:0">Your places, walk times and routes are saved only on this phone.</p>
 <div class="btns">${download}<button class="btn" data-act="backup-copy">Copy backup</button></div>
 <label class="sec" style="display:block;padding:16px 0 6px" for="restore-text">Restore</label>
 <textarea class="textin" id="restore-text" spellcheck="false" placeholder="Paste a backup here, or choose a file"></textarea>
@@ -605,7 +597,7 @@ export function settingsBodyHtml(
   if (recorded) {
     out += `<p class="msg" style="margin-top:0">This preview replays recorded trains. The installed app reads the MTA’s live feeds.</p>`;
   } else if (!feeds.length) {
-    out += `<p class="msg" style="margin-top:0">Nothing fetched yet. Feeds load once a trip is chosen.</p>`;
+    out += `<p class="msg" style="margin-top:0">Nothing fetched yet. Feeds load once a route is chosen.</p>`;
   } else {
     out += `<table class="feeds"><tbody>${feeds
       .map((f) => {
